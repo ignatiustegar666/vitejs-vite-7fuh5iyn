@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
   Home,
-  PlusCircle,
+  Plus,
   Repeat,
   TrendingUp,
+  Users,
   Wallet,
   LogOut,
   Trash2,
@@ -13,10 +14,19 @@ import {
   ArrowRightLeft,
   ArrowDownLeft,
   ArrowUpRight,
-  Plus,
   ChevronDown,
   ChevronUp,
   Sparkles,
+  Eye,
+  EyeOff,
+  Landmark,
+  Smartphone,
+  Banknote,
+  X,
+  AlertTriangle,
+  Download,
+  Calendar,
+  Pencil,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import {
@@ -40,6 +50,28 @@ function getCurrentMonthInput() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function getWalletTheme(type) {
+  if (type === 'bank') {
+    return {
+      icon: Landmark,
+      bg: 'bg-blue-50 text-blue-600',
+      badge: 'Bank',
+    };
+  }
+  if (type === 'ewallet') {
+    return {
+      icon: Smartphone,
+      bg: 'bg-violet-50 text-violet-600',
+      badge: 'E-Wallet',
+    };
+  }
+  return {
+    icon: Banknote,
+    bg: 'bg-emerald-50 text-emerald-600',
+    badge: 'Tunai',
+  };
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
@@ -54,32 +86,42 @@ export default function App() {
   const [transactions, setTransactions] = useState([]);
   const [loadingData, setLoadingData] = useState(false);
 
-  // Navigasi & UI
-  const [activeTab, setActiveTab] = useState('home'); // home | add | recurring | forecast
-  const [toast, setToast] = useState('');
+  // Navigasi & UI Modern
+  const [activeTab, setActiveTab] = useState('home'); // home | recurring | add | forecast | family
+  const [hideBalance, setHideBalance] = useState(false);
+  const [toast, setToast] = useState({ message: '', type: 'success' });
   const [copiedCode, setCopiedCode] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
 
-  // State Auth (Username + Password)
-  const [authMode, setAuthMode] = useState('login'); // login | register
+  // In-App Custom Dialog (pengganti window.confirm)
+  const [dialog, setDialog] = useState(null);
+  // dialog: { title, message, confirmText, tone: 'danger' | 'primary', onConfirm }
+
+  // Bottom Sheets
+  const [walletSheetOpen, setWalletSheetOpen] = useState(false);
+  const [editingWallet, setEditingWallet] = useState(null);
+  const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
+
+  // Auth Form (Username + Password)
+  const [authMode, setAuthMode] = useState('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  // State Onboarding Keluarga
-  const [onboardMode, setOnboardMode] = useState('create'); // create | join
+  // Onboarding Keluarga
+  const [onboardMode, setOnboardMode] = useState('create');
   const [displayName, setDisplayName] = useState('');
   const [familyName, setFamilyName] = useState('Keuangan Keluarga');
   const [joinCode, setJoinCode] = useState('');
 
-  // State Tambah Dompet
-  const [showWalletForm, setShowWalletForm] = useState(false);
-  const [newWalletName, setNewWalletName] = useState('');
-  const [newWalletType, setNewWalletType] = useState('bank');
-  const [newWalletBalance, setNewWalletBalance] = useState('');
+  // Form Dompet (Tambah / Edit)
+  const [walletNameInput, setWalletNameInput] = useState('');
+  const [walletTypeInput, setWalletTypeInput] = useState('bank');
+  const [walletBalanceInput, setWalletBalanceInput] = useState('');
 
-  // State Input Cepat Transaksi
-  const [txType, setTxType] = useState('expense'); // expense | income | transfer
+  // Form Input Cepat Transaksi
+  const [txType, setTxType] = useState('expense');
   const [txAmount, setTxAmount] = useState('');
   const [txDate, setTxDate] = useState(getTodayString());
   const [txWalletId, setTxWalletId] = useState('');
@@ -88,13 +130,13 @@ export default function App() {
   const [txNote, setTxNote] = useState('');
   const [savingTx, setSavingTx] = useState(false);
 
-  // State Konfirmasi Terima Gaji / Bayar Cicilan di Beranda
+  // Bottom Sheet Konfirmasi Gaji / Cicilan / Tagihan
   const [confirmItem, setConfirmItem] = useState(null);
   const [confirmAmount, setConfirmAmount] = useState('');
   const [confirmWalletId, setConfirmWalletId] = useState('');
 
-  // State Tambah Rutin / Gaji / Cicilan
-  const [recType, setRecType] = useState('installment'); // salary | installment | fixed_bill
+  // Form Rutin / Gaji / Cicilan
+  const [recType, setRecType] = useState('installment');
   const [recName, setRecName] = useState('');
   const [recAmount, setRecAmount] = useState('');
   const [recDueDay, setRecDueDay] = useState('25');
@@ -102,7 +144,7 @@ export default function App() {
   const [recTenor, setRecTenor] = useState('12');
   const [recWalletId, setRecWalletId] = useState('');
 
-  // State Proyeksi
+  // Proyeksi
   const [dailyBudgetEst, setDailyBudgetEst] = useState(() => {
     return localStorage.getItem('est_daily_budget') || '0';
   });
@@ -113,10 +155,37 @@ export default function App() {
   const currentMonthIndex = now.getMonth();
   const currentPeriodMonth = toPeriodMonth(currentYear, currentMonthIndex);
 
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 2800);
+  const showToast = (message, type = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast({ message: '', type: 'success' }), 2800);
   };
+
+  // Tangkap tombol instal PWA otomatis di Android Chrome
+  useEffect(() => {
+    const handleBeforeInstall = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+    const handleInstalled = () => {
+      setDeferredPrompt(null);
+      showToast('Aplikasi berhasil dipasang di layar utama!');
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleInstalled);
+    };
+  }, []);
+
+  async function handleInstallPWA() {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setDeferredPrompt(null);
+    }
+  }
 
   const envMissing =
     !supabase ||
@@ -206,7 +275,7 @@ export default function App() {
     }
   }
 
-  // Lookup helpers
+  // Lookup maps
   const walletMap = useMemo(() => Object.fromEntries(wallets.map((w) => [w.id, w])), [wallets]);
   const categoryMap = useMemo(() => Object.fromEntries(categories.map((c) => [c.id, c])), [categories]);
   const memberMap = useMemo(() => Object.fromEntries(members.map((m) => [m.id, m.display_name])), [members]);
@@ -227,7 +296,6 @@ export default function App() {
     return { income, expense, net: income - expense };
   }, [transactions]);
 
-  // Jadwal gaji, tagihan & cicilan bulan aktif
   const currentMonthSchedule = useMemo(() => {
     const paidIds = new Set(
       transactions
@@ -248,13 +316,12 @@ export default function App() {
       .filter(Boolean);
   }, [recurringItems, transactions, currentPeriodMonth]);
 
-  // Proyeksi 12 bulan ke depan
   const forecastList = useMemo(
     () => buildMonthlyForecast(recurringItems, currentYear, currentMonthIndex, 12),
     [recurringItems, currentYear, currentMonthIndex]
   );
 
-  // Login / Daftar pakai Username
+  // Handlers Auth
   async function handleAuthSubmit(e) {
     e.preventDefault();
     setAuthError('');
@@ -284,9 +351,7 @@ export default function App() {
         }
       } else if (authMode === 'register') {
         if (!data.session) {
-          setAuthError(
-            'Akun dibuat, tapi verifikasi email di Supabase masih menyala. Matikan "Confirm email" di Supabase → Authentication → Providers → Email.'
-          );
+          setAuthError('Matikan "Confirm email" di Supabase → Authentication → Providers → Email.');
         } else {
           showToast('Akun berhasil dibuat!');
         }
@@ -323,30 +388,79 @@ export default function App() {
     }
   }
 
-  async function handleAddWallet(e) {
+  // Buka Bottom Sheet Tambah / Edit Dompet
+  function openNewWalletSheet() {
+    setEditingWallet(null);
+    setWalletNameInput('');
+    setWalletTypeInput('bank');
+    setWalletBalanceInput('');
+    setWalletSheetOpen(true);
+  }
+
+  function openEditWalletSheet(w) {
+    setEditingWallet(w);
+    setWalletNameInput(w.name);
+    setWalletTypeInput(w.type);
+    setWalletBalanceInput(String(w.balance));
+    setWalletSheetOpen(true);
+  }
+
+  async function handleSaveWallet(e) {
     e.preventDefault();
-    if (!newWalletName.trim()) return;
-    const { error } = await supabase.from('wallets').insert({
-      family_id: profile.family_id,
-      name: newWalletName.trim(),
-      type: newWalletType,
-      balance: Number(newWalletBalance || 0),
-    });
-    if (error) return showToast('Gagal menambah dompet: ' + error.message);
-    setNewWalletName('');
-    setNewWalletBalance('');
-    setShowWalletForm(false);
+    if (!walletNameInput.trim()) return;
+
+    if (editingWallet) {
+      const { error } = await supabase
+        .from('wallets')
+        .update({
+          name: walletNameInput.trim(),
+          type: walletTypeInput,
+          balance: Number(walletBalanceInput || 0),
+        })
+        .eq('id', editingWallet.id);
+      if (error) return showToast('Gagal memperbarui dompet', 'error');
+      showToast('Dompet diperbarui');
+    } else {
+      const { error } = await supabase.from('wallets').insert({
+        family_id: profile.family_id,
+        name: walletNameInput.trim(),
+        type: walletTypeInput,
+        balance: Number(walletBalanceInput || 0),
+      });
+      if (error) return showToast('Gagal menambah dompet', 'error');
+      showToast('Dompet baru ditambahkan');
+    }
+
+    setWalletSheetOpen(false);
     await loadUserAndData(session.user.id);
-    showToast('Dompet ditambahkan');
+  }
+
+  function requestDeleteWallet(w) {
+    setWalletSheetOpen(false);
+    setDialog({
+      title: `Hapus Dompet "${w.name}"?`,
+      message: 'Dompet hanya bisa dihapus jika belum memiliki riwayat transaksi.',
+      confirmText: 'Ya, Hapus',
+      tone: 'danger',
+      onConfirm: async () => {
+        const { error } = await supabase.from('wallets').delete().eq('id', w.id);
+        if (error) {
+          showToast('Dompet masih dipakai di riwayat transaksi', 'error');
+        } else {
+          await loadUserAndData(session.user.id);
+          showToast('Dompet berhasil dihapus');
+        }
+      },
+    });
   }
 
   async function handleAddTransaction(e) {
     e.preventDefault();
     const amountNum = Number(txAmount);
-    if (!amountNum || amountNum <= 0) return showToast('Masukkan nominal yang valid');
-    if (!txWalletId) return showToast('Pilih dompet terlebih dahulu');
+    if (!amountNum || amountNum <= 0) return showToast('Masukkan nominal yang valid', 'error');
+    if (!txWalletId) return showToast('Pilih dompet terlebih dahulu', 'error');
     if (txType === 'transfer' && (!txTargetWalletId || txWalletId === txTargetWalletId)) {
-      return showToast('Dompet asal dan tujuan harus berbeda');
+      return showToast('Dompet asal dan tujuan harus berbeda', 'error');
     }
 
     setSavingTx(true);
@@ -366,11 +480,12 @@ export default function App() {
 
       setTxAmount('');
       setTxNote('');
+      setTxCategoryId('');
       await loadUserAndData(session.user.id);
-      showToast('Transaksi tersimpan & saldo diperbarui');
+      showToast('Transaksi tersimpan & saldo terupdate');
       setActiveTab('home');
     } catch (err) {
-      showToast('Error: ' + err.message);
+      showToast(err.message || 'Gagal menyimpan transaksi', 'error');
     } finally {
       setSavingTx(false);
     }
@@ -380,7 +495,7 @@ export default function App() {
     e.preventDefault();
     if (!confirmItem) return;
     const amt = Number(confirmAmount);
-    if (!amt || amt <= 0) return showToast('Nominal tidak valid');
+    if (!amt || amt <= 0) return showToast('Nominal tidak valid', 'error');
 
     const isSalary = confirmItem.item_type === 'salary';
     const autoCategory = categories.find((c) =>
@@ -404,24 +519,31 @@ export default function App() {
       created_by: profile.id,
     });
 
-    if (error) return showToast('Gagal mencatat: ' + error.message);
+    if (error) return showToast('Gagal mencatat pembayaran', 'error');
     setConfirmItem(null);
     await loadUserAndData(session.user.id);
     showToast(isSalary ? 'Pendapatan rutin dicatat!' : 'Pembayaran berhasil dicatat!');
   }
 
-  async function handleDeleteTransaction(id) {
-    if (!confirm('Hapus transaksi ini? Saldo dompet akan otomatis dikembalikan.')) return;
-    const { error } = await supabase.from('transactions').delete().eq('id', id);
-    if (error) return showToast('Gagal menghapus: ' + error.message);
-    await loadUserAndData(session.user.id);
-    showToast('Transaksi dihapus & saldo dikembalikan');
+  function requestDeleteTransaction(tx) {
+    setDialog({
+      title: 'Hapus Transaksi Ini?',
+      message: `Nominal ${formatRupiah(tx.amount)} akan otomatis dikembalikan ke saldo dompet Anda.`,
+      confirmText: 'Hapus Transaksi',
+      tone: 'danger',
+      onConfirm: async () => {
+        const { error } = await supabase.from('transactions').delete().eq('id', tx.id);
+        if (error) return showToast('Gagal menghapus transaksi', 'error');
+        await loadUserAndData(session.user.id);
+        showToast('Transaksi dihapus & saldo dikembalikan');
+      },
+    });
   }
 
   async function handleAddRecurring(e) {
     e.preventDefault();
     const amt = Number(recAmount);
-    if (!recName.trim() || !amt || amt <= 0) return showToast('Lengkapi nama & nominal');
+    if (!recName.trim() || !amt || amt <= 0) return showToast('Lengkapi nama & nominal', 'error');
 
     const payload = {
       family_id: profile.family_id,
@@ -436,31 +558,49 @@ export default function App() {
     };
 
     const { error } = await supabase.from('recurring_items').insert(payload);
-    if (error) return showToast('Gagal menyimpan: ' + error.message);
+    if (error) return showToast('Gagal menyimpan aturan rutin', 'error');
 
     setRecName('');
     setRecAmount('');
     await loadUserAndData(session.user.id);
-    showToast('Jadwal rutin berhasil ditambahkan!');
+    showToast('Jadwal rutin berhasil disimpan!');
   }
 
-  async function handleDeleteRecurring(id) {
-    if (!confirm('Hapus aturan rutin/cicilan ini dari daftar & proyeksi?')) return;
-    const { error } = await supabase.from('recurring_items').delete().eq('id', id);
-    if (error) return showToast('Gagal menghapus: ' + error.message);
-    await loadUserAndData(session.user.id);
-    showToast('Item rutin dihapus');
+  function requestDeleteRecurring(item) {
+    setDialog({
+      title: `Hapus "${item.name}"?`,
+      message: 'Aturan ini akan dihapus dari jadwal bulanan dan hitungan proyeksi ke depan.',
+      confirmText: 'Ya, Hapus',
+      tone: 'danger',
+      onConfirm: async () => {
+        const { error } = await supabase.from('recurring_items').delete().eq('id', item.id);
+        if (error) return showToast('Gagal menghapus item rutin', 'error');
+        await loadUserAndData(session.user.id);
+        showToast('Item rutin dihapus');
+      },
+    });
+  }
+
+  function requestLogout() {
+    setDialog({
+      title: 'Keluar dari Akun?',
+      message: 'Data keuangan Anda tetap tersimpan aman. Anda bisa masuk kembali kapan saja.',
+      confirmText: 'Keluar',
+      tone: 'primary',
+      onConfirm: async () => {
+        await supabase.auth.signOut();
+      },
+    });
   }
 
   function handleCopyFamilyCode() {
     if (!family?.id) return;
     navigator.clipboard.writeText(family.id);
     setCopiedCode(true);
-    showToast('Kode Keluarga disalin! Kirim ke pasangan untuk gabung.');
-    setTimeout(() => setCopiedCode(false), 2000);
+    showToast('Kode Keluarga berhasil disalin!');
+    setTimeout(() => setCopiedCode(false), 2200);
   }
 
-  // Preview bulan lunas saat tambah cicilan
   const previewPayoffLabel = useMemo(() => {
     if (recType !== 'installment' || !recStartMonth || !recTenor) return '';
     const [y, m] = recStartMonth.split('-').map(Number);
@@ -469,16 +609,15 @@ export default function App() {
     return endDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
   }, [recType, recStartMonth, recTenor]);
 
-  // --- TAMPILAN JIKA .ENV BELUM DIISI ---
   if (envMissing) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-slate-100">
-        <div className="max-w-md w-full bg-white rounded-2xl shadow-sm p-6 border border-amber-200">
+        <div className="max-w-md w-full bg-white rounded-3xl shadow-sm p-6 border border-amber-200">
           <h1 className="text-lg font-bold text-slate-900 mb-2">Kunci Supabase Belum Diisi</h1>
           <p className="text-sm text-slate-600">
-            Buka file <code className="bg-slate-100 px-1.5 py-0.5 rounded">.env</code> di panel kiri
-            StackBlitz, isi <strong>VITE_SUPABASE_URL</strong> dan{' '}
-            <strong>VITE_SUPABASE_ANON_KEY</strong> dari dashboard Supabase Anda, lalu restart server.
+            Pastikan <code className="bg-slate-100 px-1.5 py-0.5 rounded">VITE_SUPABASE_URL</code> dan{' '}
+            <code className="bg-slate-100 px-1.5 py-0.5 rounded">VITE_SUPABASE_ANON_KEY</code> sudah
+            diisi di <code className="bg-slate-100 px-1.5 py-0.5 rounded">.env</code> atau Vercel.
           </p>
         </div>
       </div>
@@ -487,35 +626,38 @@ export default function App() {
 
   if (loadingAuth) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm">
-        Memuat aplikasi...
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 gap-3">
+        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-slate-900 to-emerald-600 flex items-center justify-center text-white shadow-lg animate-pulse">
+          <Wallet className="w-6 h-6" />
+        </div>
+        <p className="text-xs font-medium text-slate-400">Menyiapkan buku keuangan...</p>
       </div>
     );
   }
 
-  // --- LAYAR LOGIN / DAFTAR (USERNAME) ---
+  // ==================== LAYAR LOGIN / DAFTAR ====================
   if (!session) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-slate-100">
-        <div className="w-full max-w-sm bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-          <div className="flex items-center gap-2.5 mb-1">
-            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-              <Wallet className="w-5 h-5" />
+      <div className="min-h-screen flex items-center justify-center p-5 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-800">
+        <div className="w-full max-w-sm bg-white rounded-[28px] shadow-2xl p-6 animate-pop">
+          <div className="flex flex-col items-center text-center mb-6">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-600 text-white flex items-center justify-center shadow-lg mb-3">
+              <Wallet className="w-7 h-7" />
             </div>
-            <div>
-              <h1 className="font-bold text-lg text-slate-900 leading-tight">Keuangan Keluarga</h1>
-              <p className="text-xs text-slate-500">Arus kas & proyeksi cicilan bersama</p>
-            </div>
+            <h1 className="font-extrabold text-xl text-slate-900">Keuangan Keluarga</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Catat arus kas harian & proyeksi cicilan bersama
+            </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl my-5 text-sm font-medium">
+          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-2xl mb-5 text-xs font-bold">
             <button
               type="button"
               onClick={() => {
                 setAuthMode('login');
                 setAuthError('');
               }}
-              className={`py-2 rounded-lg transition ${
+              className={`py-2.5 rounded-xl transition ${
                 authMode === 'login' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'
               }`}
             >
@@ -527,7 +669,7 @@ export default function App() {
                 setAuthMode('register');
                 setAuthError('');
               }}
-              className={`py-2 rounded-lg transition ${
+              className={`py-2.5 rounded-xl transition ${
                 authMode === 'register' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'
               }`}
             >
@@ -535,9 +677,9 @@ export default function App() {
             </button>
           </div>
 
-          <form onSubmit={handleAuthSubmit} className="space-y-3">
+          <form onSubmit={handleAuthSubmit} className="space-y-3.5">
             <div>
-              <label className="text-xs font-medium text-slate-600">Username</label>
+              <label className="text-xs font-semibold text-slate-600">Username</label>
               <input
                 type="text"
                 required
@@ -546,11 +688,11 @@ export default function App() {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="Contoh: ayah / bunda"
-                className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full mt-1.5 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600">Password</label>
+              <label className="text-xs font-semibold text-slate-600">Password</label>
               <input
                 type="password"
                 required
@@ -558,26 +700,27 @@ export default function App() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimal 6 karakter"
-                className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full mt-1.5 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
 
             {authError && (
-              <p className="text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 rounded-lg">
-                {authError}
-              </p>
+              <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-3 rounded-2xl flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{authError}</span>
+              </div>
             )}
 
             <button
               type="submit"
               disabled={authSubmitting}
-              className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
+              className="w-full py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold shadow-lg shadow-slate-900/20 active:scale-[0.98] transition disabled:opacity-50"
             >
               {authSubmitting
                 ? 'Memproses...'
                 : authMode === 'login'
                 ? 'Masuk ke Aplikasi'
-                : 'Buat Akun'}
+                : 'Buat Akun Sekarang'}
             </button>
           </form>
         </div>
@@ -585,21 +728,21 @@ export default function App() {
     );
   }
 
-  // --- LAYAR SETUP KELUARGA (PERTAMA KALI LOGIN) ---
+  // ==================== LAYAR ONBOARDING KELUARGA ====================
   if (!profile) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-slate-100">
-        <div className="w-full max-w-sm bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-          <h1 className="font-bold text-lg text-slate-900">Atur Profil Keluarga</h1>
+      <div className="min-h-screen flex items-center justify-center p-5 bg-slate-100">
+        <div className="w-full max-w-sm bg-white rounded-[28px] shadow-xl border border-slate-200/80 p-6 animate-pop">
+          <h1 className="font-extrabold text-lg text-slate-900">Atur Profil Keluarga</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Buat ruang baru atau masukkan Kode Keluarga dari pasangan agar saldo tersinkron.
+            Buat buku baru atau tempel Kode Keluarga dari pasangan agar saldo langsung tersinkron.
           </p>
 
-          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl my-4 text-xs font-semibold">
+          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-2xl my-5 text-xs font-bold">
             <button
               type="button"
               onClick={() => setOnboardMode('create')}
-              className={`py-2 rounded-lg ${
+              className={`py-2.5 rounded-xl transition ${
                 onboardMode === 'create' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'
               }`}
             >
@@ -608,7 +751,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setOnboardMode('join')}
-              className={`py-2 rounded-lg ${
+              className={`py-2.5 rounded-xl transition ${
                 onboardMode === 'join' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'
               }`}
             >
@@ -616,52 +759,52 @@ export default function App() {
             </button>
           </div>
 
-          <form onSubmit={handleOnboardSubmit} className="space-y-3">
+          <form onSubmit={handleOnboardSubmit} className="space-y-3.5">
             <div>
-              <label className="text-xs font-medium text-slate-600">Nama Panggilan Anda</label>
+              <label className="text-xs font-semibold text-slate-600">Nama Panggilan Anda</label>
               <input
                 type="text"
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Contoh: Suami / Istri"
-                className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
+                className="w-full mt-1.5 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-sm"
               />
             </div>
 
             {onboardMode === 'create' ? (
               <div>
-                <label className="text-xs font-medium text-slate-600">Nama Buku Keuangan</label>
+                <label className="text-xs font-semibold text-slate-600">Nama Buku Keuangan</label>
                 <input
                   type="text"
                   required
                   value={familyName}
                   onChange={(e) => setFamilyName(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full mt-1.5 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-sm"
                 />
               </div>
             ) : (
               <div>
-                <label className="text-xs font-medium text-slate-600">Kode Keluarga dari Pasangan</label>
+                <label className="text-xs font-semibold text-slate-600">Kode Keluarga dari Pasangan</label>
                 <input
                   type="text"
                   required
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value)}
-                  placeholder="Tempel kode keluarga"
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-mono"
+                  placeholder="Tempel kode keluarga di sini"
+                  className="w-full mt-1.5 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-mono"
                 />
               </div>
             )}
 
             {authError && (
-              <p className="text-xs text-red-600 bg-red-50 p-2.5 rounded-lg">{authError}</p>
+              <p className="text-xs text-rose-600 bg-rose-50 p-3 rounded-2xl">{authError}</p>
             )}
 
             <button
               type="submit"
               disabled={authSubmitting}
-              className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
+              className="w-full py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold shadow-md"
             >
               {authSubmitting ? 'Menyimpan...' : 'Mulai Pakai Aplikasi'}
             </button>
@@ -673,203 +816,239 @@ export default function App() {
 
   const filteredCategories = categories.filter((c) => c.type === txType);
 
-  // --- APLIKASI UTAMA (4 TAB MOBILE-FIRST) ---
+  // ==================== APLIKASI UTAMA (MODERN APP UI) ====================
   return (
-    <div className="min-h-screen bg-slate-100 pb-24">
-      <div className="max-w-md mx-auto min-h-screen bg-slate-50 shadow-sm relative">
-        {toast && (
-          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg">
-            {toast}
+    <div className="min-h-screen bg-slate-200/70 flex justify-center">
+      <div className="w-full max-w-md min-h-screen bg-[#f6f8fb] relative pb-28 shadow-2xl">
+        {/* In-App Floating Toast Pill */}
+        {toast.message && (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm flex justify-center pointer-events-none animate-pop">
+            <div
+              className={`flex items-center gap-2 px-4 py-3 rounded-2xl text-xs font-semibold shadow-xl ${
+                toast.type === 'error'
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-slate-900 text-white'
+              }`}
+            >
+              {toast.type === 'error' ? (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              )}
+              <span>{toast.message}</span>
+            </div>
           </div>
         )}
 
-        {/* Header Saldo */}
-        <header className="bg-slate-900 text-white px-4 pt-4 pb-5 rounded-b-3xl">
-          <div className="flex items-center justify-between">
+        {/* Header Modern Bergradasi */}
+        <header className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-[#131d36] to-[#0f2928] text-white px-5 pt-5 pb-6 rounded-b-[32px] shadow-lg shadow-slate-900/15">
+          {/* Aksen lingkaran lembut di belakang */}
+          <div className="absolute -top-12 -right-10 w-40 h-40 rounded-full bg-emerald-400/15 blur-2xl pointer-events-none" />
+          <div className="absolute -bottom-16 -left-10 w-40 h-40 rounded-full bg-blue-500/15 blur-2xl pointer-events-none" />
+
+          <div className="relative flex items-center justify-between">
             <div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
                 {family?.name || 'Keuangan Keluarga'} • {profile.display_name}
               </p>
-              <h1 className="text-xl font-bold mt-0.5">{formatRupiah(totalBalance)}</h1>
+              <div className="flex items-center gap-2 mt-1">
+                <h1 className="text-2xl font-extrabold tracking-tight">
+                  {hideBalance ? 'Rp ••••••••' : formatRupiah(totalBalance)}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => setHideBalance(!hideBalance)}
+                  className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 transition"
+                  aria-label="Sembunyikan saldo"
+                >
+                  {hideBalance ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleCopyFamilyCode}
-                title="Salin Kode Keluarga untuk Pasangan"
-                className="flex items-center gap-1 text-[11px] bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg text-slate-200"
-              >
-                {copiedCode ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                <span>Undang</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => supabase.auth.signOut()}
-                title="Keluar"
-                className="p-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
+
+            <button
+              type="button"
+              onClick={() => setInviteSheetOpen(true)}
+              className="flex items-center gap-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/10 px-3 py-2 rounded-2xl text-white active:scale-95 transition"
+            >
+              <Users className="w-3.5 h-3.5 text-emerald-300" />
+              <span>Undang</span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 mt-4">
-            <div className="bg-slate-800/80 rounded-2xl p-3">
-              <div className="flex items-center gap-1.5 text-[11px] text-emerald-300">
-                <ArrowDownLeft className="w-3.5 h-3.5" />
+          {/* Kartu Ringkasan Masuk & Keluar Glassmorphic */}
+          <div className="relative grid grid-cols-2 gap-3 mt-5">
+            <div className="bg-white/10 backdrop-blur-md border border-white/10 rounded-2xl p-3.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                <div className="w-5 h-5 rounded-full bg-emerald-400/20 flex items-center justify-center">
+                  <ArrowDownLeft className="w-3 h-3" />
+                </div>
                 <span>Masuk {formatMonthLabel(currentPeriodMonth).split(' ')[0]}</span>
               </div>
-              <p className="text-sm font-bold mt-1">{formatRupiah(monthSummary.income)}</p>
+              <p className="text-sm font-bold mt-1.5">
+                {hideBalance ? '••••••' : formatRupiah(monthSummary.income)}
+              </p>
             </div>
-            <div className="bg-slate-800/80 rounded-2xl p-3">
-              <div className="flex items-center gap-1.5 text-[11px] text-rose-300">
-                <ArrowUpRight className="w-3.5 h-3.5" />
+
+            <div className="bg-white/10 backdrop-blur-md border border-white/10 rounded-2xl p-3.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-rose-300">
+                <div className="w-5 h-5 rounded-full bg-rose-400/20 flex items-center justify-center">
+                  <ArrowUpRight className="w-3 h-3" />
+                </div>
                 <span>Keluar {formatMonthLabel(currentPeriodMonth).split(' ')[0]}</span>
               </div>
-              <p className="text-sm font-bold mt-1">{formatRupiah(monthSummary.expense)}</p>
+              <p className="text-sm font-bold mt-1.5">
+                {hideBalance ? '••••••' : formatRupiah(monthSummary.expense)}
+              </p>
             </div>
           </div>
         </header>
 
-        <main className="p-4 space-y-5">
+        <main className="px-4 pt-4 space-y-5">
+          {/* Spanduk 1-Klik Pasang Aplikasi (otomatis muncul jika siap install di Android) */}
+          {deferredPrompt && (
+            <div className="bg-gradient-to-r from-emerald-600 to-teal-600 text-white p-3.5 rounded-2xl shadow-md flex items-center justify-between gap-3 animate-pop">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                  <Download className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold leading-tight">Pasang di Layar Utama</p>
+                  <p className="text-[11px] text-emerald-100 truncate">
+                    Buka lebih cepat layaknya aplikasi asli
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleInstallPWA}
+                className="shrink-0 bg-white text-emerald-700 text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs active:scale-95 transition"
+              >
+                Instal
+              </button>
+            </div>
+          )}
+
           {loadingData && (
-            <p className="text-center text-xs text-slate-400">Menyinkronkan data...</p>
+            <p className="text-center text-[11px] font-medium text-slate-400">
+              Menyinkronkan data...
+            </p>
           )}
 
           {/* ==================== TAB 1: BERANDA ==================== */}
           {activeTab === 'home' && (
             <>
+              {/* Kartu Dompet Horizontal Tanpa Scrollbar Kaku */}
               <section>
-                <div className="flex items-center justify-between mb-2">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                <div className="flex items-center justify-between mb-2.5 px-0.5">
+                  <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                     Dompet & Rekening
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setShowWalletForm(!showWalletForm)}
-                    className="text-xs font-semibold text-slate-700 flex items-center gap-1"
+                    onClick={openNewWalletSheet}
+                    className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 active:scale-95 transition"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Tambah
+                    <Plus className="w-3.5 h-3.5 stroke-[2.5]" /> Tambah
                   </button>
                 </div>
 
-                {showWalletForm && (
-                  <form
-                    onSubmit={handleAddWallet}
-                    className="bg-white p-3 rounded-2xl border border-slate-200 mb-3 space-y-2"
-                  >
-                    <input
-                      type="text"
-                      required
-                      placeholder="Nama dompet (misal: BCA, GoPay, Cash)"
-                      value={newWalletName}
-                      onChange={(e) => setNewWalletName(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
-                    />
-                    <div className="grid grid-cols-2 gap-2">
-                      <select
-                        value={newWalletType}
-                        onChange={(e) => setNewWalletType(e.target.value)}
-                        className="px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+                <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4">
+                  {wallets.map((w) => {
+                    const theme = getWalletTheme(w.type);
+                    const WIcon = theme.icon;
+                    return (
+                      <button
+                        type="button"
+                        key={w.id}
+                        onClick={() => openEditWalletSheet(w)}
+                        className="min-w-[148px] text-left bg-white p-3.5 rounded-3xl border border-slate-200/70 shadow-xs hover:shadow-md active:scale-[0.98] transition"
                       >
-                        <option value="bank">Bank</option>
-                        <option value="ewallet">E-Wallet</option>
-                        <option value="cash">Uang Tunai</option>
-                      </select>
-                      <input
-                        type="number"
-                        placeholder="Saldo awal (Rp)"
-                        value={newWalletBalance}
-                        onChange={(e) => setNewWalletBalance(e.target.value)}
-                        className="px-3 py-2 text-xs rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
-                    >
-                      Simpan Dompet
-                    </button>
-                  </form>
-                )}
-
-                <div className="flex gap-2.5 overflow-x-auto pb-1">
-                  {wallets.map((w) => (
-                    <div
-                      key={w.id}
-                      className="min-w-[140px] bg-white p-3 rounded-2xl border border-slate-200"
-                    >
-                      <p className="text-[11px] text-slate-500 capitalize">{w.type}</p>
-                      <p className="text-xs font-semibold text-slate-800 truncate">{w.name}</p>
-                      <p className="text-sm font-bold text-slate-900 mt-1">
-                        {formatRupiah(w.balance)}
-                      </p>
-                    </div>
-                  ))}
+                        <div className="flex items-center justify-between mb-2.5">
+                          <div className={`w-8 h-8 rounded-2xl flex items-center justify-center ${theme.bg}`}>
+                            <WIcon className="w-4 h-4" />
+                          </div>
+                          <Pencil className="w-3 h-3 text-slate-300" />
+                        </div>
+                        <p className="text-[11px] font-medium text-slate-400">{theme.badge}</p>
+                        <p className="text-xs font-bold text-slate-800 truncate">{w.name}</p>
+                        <p className="text-sm font-extrabold text-slate-900 mt-1">
+                          {hideBalance ? '••••••' : formatRupiah(w.balance)}
+                        </p>
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
 
+              {/* Jadwal Gaji, Tagihan & Cicilan Bulan Ini */}
               <section>
-                <div className="flex items-center justify-between mb-2">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                <div className="flex items-center justify-between mb-2.5 px-0.5">
+                  <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                     Jadwal {formatMonthLabel(currentPeriodMonth)}
                   </h2>
                   <button
                     type="button"
                     onClick={() => setActiveTab('recurring')}
-                    className="text-xs font-semibold text-blue-600"
+                    className="text-xs font-bold text-slate-700 hover:text-slate-900"
                   >
-                    Atur Rutin →
+                    Kelola →
                   </button>
                 </div>
 
                 {currentMonthSchedule.length === 0 ? (
-                  <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-4 text-center">
-                    <p className="text-xs text-slate-500">
+                  <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-5 text-center">
+                    <div className="w-10 h-10 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2">
+                      <Calendar className="w-5 h-5" />
+                    </div>
+                    <p className="text-xs font-medium text-slate-500">
                       Belum ada daftar gaji, tagihan, atau cicilan rutin.
                     </p>
                     <button
                       type="button"
                       onClick={() => setActiveTab('recurring')}
-                      className="mt-2 text-xs font-semibold text-slate-900 underline"
+                      className="mt-3 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold active:scale-95 transition"
                     >
-                      + Tambah Gaji & Cicilan Pertama
+                      + Tambah Gaji & Cicilan
                     </button>
                   </div>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     {currentMonthSchedule.map((item) => {
                       const isSalary = item.item_type === 'salary';
                       return (
                         <div
                           key={item.id}
-                          className="bg-white p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between gap-2"
+                          className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-xs flex items-center justify-between gap-3"
                         >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`w-2 h-2 rounded-full ${
-                                  isSalary ? 'bg-emerald-500' : 'bg-rose-500'
-                                }`}
-                              />
-                              <p className="text-sm font-semibold text-slate-900 truncate">
-                                {item.name}
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                                isSalary
+                                  ? 'bg-emerald-50 text-emerald-600'
+                                  : 'bg-rose-50 text-rose-600'
+                              }`}
+                            >
+                              {isSalary ? (
+                                <ArrowDownLeft className="w-5 h-5" />
+                              ) : (
+                                <Repeat className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-900 truncate">{item.name}</p>
+                              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                Tgl {item.due_day} • {item.status.label}
+                              </p>
+                              <p className="text-xs font-extrabold text-slate-800 mt-1">
+                                {formatRupiah(item.amount)}
                               </p>
                             </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              Tgl {item.due_day} • {item.status.label}
-                            </p>
-                            <p className="text-xs font-bold text-slate-800 mt-1">
-                              {formatRupiah(item.amount)}
-                            </p>
                           </div>
 
                           {item.isDone ? (
-                            <span className="shrink-0 flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-xl">
+                            <span className="shrink-0 flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-3 py-2 rounded-2xl">
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               {isSalary ? 'Masuk' : 'Lunas'}
                             </span>
@@ -881,7 +1060,7 @@ export default function App() {
                                 setConfirmAmount(String(item.amount));
                                 setConfirmWalletId(item.default_wallet_id || wallets[0]?.id || '');
                               }}
-                              className={`shrink-0 text-xs font-semibold px-3 py-1.5 rounded-xl text-white ${
+                              className={`shrink-0 text-xs font-bold px-4 py-2 rounded-2xl text-white shadow-xs active:scale-95 transition ${
                                 isSalary
                                   ? 'bg-emerald-600 hover:bg-emerald-700'
                                   : 'bg-slate-900 hover:bg-slate-800'
@@ -897,23 +1076,24 @@ export default function App() {
                 )}
               </section>
 
+              {/* Riwayat Transaksi Bulan Ini */}
               <section>
-                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2.5 px-0.5">
                   Transaksi Bulan Ini
                 </h2>
 
                 {transactions.length === 0 ? (
-                  <p className="text-xs text-slate-400 text-center py-6 bg-white rounded-2xl border border-slate-200">
+                  <div className="text-xs text-slate-400 text-center py-8 bg-white rounded-3xl border border-slate-200/70">
                     Belum ada catatan transaksi bulan ini.
-                  </p>
+                  </div>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="bg-white rounded-3xl border border-slate-200/70 shadow-xs divide-y divide-slate-100 overflow-hidden">
                     {transactions.map((tx) => {
                       const wFrom = walletMap[tx.wallet_id]?.name || 'Dompet';
                       const wTo = walletMap[tx.target_wallet_id]?.name || '';
                       const catName =
                         tx.type === 'transfer'
-                          ? `Transfer: ${wFrom} → ${wTo}`
+                          ? `${wFrom} → ${wTo}`
                           : categoryMap[tx.category_id]?.name ||
                             (tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran');
                       const creator = memberMap[tx.created_by] || '';
@@ -921,20 +1101,40 @@ export default function App() {
                       return (
                         <div
                           key={tx.id}
-                          className="bg-white p-3 rounded-2xl border border-slate-200 flex items-center justify-between gap-2"
+                          className="p-3.5 flex items-center justify-between gap-2.5 hover:bg-slate-50/80 transition"
                         >
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 truncate">
-                              {tx.note || catName}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {tx.tx_date} • {catName} {tx.type !== 'transfer' && `(${wFrom})`}
-                              {creator ? ` • ${creator}` : ''}
-                            </p>
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${
+                                tx.type === 'income'
+                                  ? 'bg-emerald-50 text-emerald-600'
+                                  : tx.type === 'expense'
+                                  ? 'bg-rose-50 text-rose-600'
+                                  : 'bg-blue-50 text-blue-600'
+                              }`}
+                            >
+                              {tx.type === 'income' ? (
+                                <ArrowDownLeft className="w-4 h-4" />
+                              ) : tx.type === 'expense' ? (
+                                <ArrowUpRight className="w-4 h-4" />
+                              ) : (
+                                <ArrowRightLeft className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-900 truncate">
+                                {tx.note || catName}
+                              </p>
+                              <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                {tx.tx_date} • {catName} {tx.type !== 'transfer' && `(${wFrom})`}
+                                {creator ? ` • ${creator}` : ''}
+                              </p>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
+
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <span
-                              className={`text-xs font-bold ${
+                              className={`text-xs font-extrabold ${
                                 tx.type === 'income'
                                   ? 'text-emerald-600'
                                   : tx.type === 'expense'
@@ -947,8 +1147,9 @@ export default function App() {
                             </span>
                             <button
                               type="button"
-                              onClick={() => handleDeleteTransaction(tx.id)}
-                              className="text-slate-300 hover:text-rose-500 p-1"
+                              onClick={() => requestDeleteTransaction(tx)}
+                              className="p-1.5 rounded-xl text-slate-300 hover:text-rose-500 hover:bg-rose-50 transition"
+                              aria-label="Hapus transaksi"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -962,23 +1163,23 @@ export default function App() {
             </>
           )}
 
-          {/* ==================== TAB 2: INPUT CEPAT ==================== */}
+          {/* ==================== TAB 2 (TENGAH +): CATAT CEPAT ==================== */}
           {activeTab === 'add' && (
-            <section className="bg-white rounded-2xl border border-slate-200 p-4">
-              <h2 className="text-sm font-bold text-slate-900 mb-3">Catat Transaksi Harian</h2>
+            <section className="bg-white rounded-3xl border border-slate-200/70 shadow-xs p-5 animate-fade">
+              <h2 className="text-base font-extrabold text-slate-900 mb-3.5">Catat Transaksi</h2>
 
-              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl mb-4 text-xs font-semibold">
+              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl mb-5 text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => {
                     setTxType('expense');
                     setTxCategoryId('');
                   }}
-                  className={`py-2 rounded-lg transition ${
-                    txType === 'expense' ? 'bg-rose-600 text-white' : 'text-slate-600'
+                  className={`py-2.5 rounded-xl transition ${
+                    txType === 'expense' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
                   }`}
                 >
-                  Pengeluaran
+                  Keluar
                 </button>
                 <button
                   type="button"
@@ -986,8 +1187,8 @@ export default function App() {
                     setTxType('income');
                     setTxCategoryId('');
                   }}
-                  className={`py-2 rounded-lg transition ${
-                    txType === 'income' ? 'bg-emerald-600 text-white' : 'text-slate-600'
+                  className={`py-2.5 rounded-xl transition ${
+                    txType === 'income' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500'
                   }`}
                 >
                   Tambahan
@@ -995,43 +1196,61 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setTxType('transfer')}
-                  className={`py-2 rounded-lg transition ${
-                    txType === 'transfer' ? 'bg-blue-600 text-white' : 'text-slate-600'
+                  className={`py-2.5 rounded-xl transition ${
+                    txType === 'transfer' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500'
                   }`}
                 >
                   Tarik/Pindah
                 </button>
               </div>
 
-              <form onSubmit={handleAddTransaction} className="space-y-3">
+              <form onSubmit={handleAddTransaction} className="space-y-4">
                 <div>
-                  <label className="text-xs font-medium text-slate-600">Nominal (Rp)</label>
+                  <label className="text-xs font-semibold text-slate-500">Nominal (Rp)</label>
                   <input
                     type="number"
                     required
                     min="1"
-                    placeholder="Contoh: 150000"
+                    placeholder="0"
                     value={txAmount}
                     onChange={(e) => setTxAmount(e.target.value)}
-                    className="w-full mt-1 px-3 py-3 text-lg font-bold rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    className="w-full mt-1.5 px-4 py-3.5 text-2xl font-extrabold rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
+                  {Number(txAmount) > 0 && (
+                    <p className="text-[11px] font-semibold text-emerald-600 mt-1 px-1">
+                      {formatRupiah(txAmount)}
+                    </p>
+                  )}
+                  {/* Tombol cepat tambah nominal */}
+                  <div className="flex gap-1.5 mt-2 overflow-x-auto no-scrollbar">
+                    {[50000, 100000, 250000, 500000].map((val) => (
+                      <button
+                        type="button"
+                        key={val}
+                        onClick={() => setTxAmount(String(Number(txAmount || 0) + val))}
+                        className="shrink-0 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 active:scale-95 transition"
+                      >
+                        +{val / 1000}rb
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-medium text-slate-600">Tanggal</label>
+                    <label className="text-xs font-semibold text-slate-500">Tanggal</label>
                     <input
                       type="date"
                       required
                       value={txDate}
                       onChange={(e) => setTxDate(e.target.value)}
-                      className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300 bg-white"
+                      className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-medium text-slate-600">
+                    <label className="text-xs font-semibold text-slate-500">
                       {txType === 'income'
-                        ? 'Masuk ke Dompet'
+                        ? 'Masuk Dompet'
                         : txType === 'transfer'
                         ? 'Dari Dompet'
                         : 'Bayar Pakai'}
@@ -1040,7 +1259,7 @@ export default function App() {
                       required
                       value={txWalletId}
                       onChange={(e) => setTxWalletId(e.target.value)}
-                      className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300 bg-white"
+                      className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
                     >
                       {wallets.map((w) => (
                         <option key={w.id} value={w.id}>
@@ -1053,14 +1272,14 @@ export default function App() {
 
                 {txType === 'transfer' ? (
                   <div>
-                    <label className="text-xs font-medium text-slate-600 flex items-center gap-1">
-                      <ArrowRightLeft className="w-3.5 h-3.5" /> Pindah ke Dompet Tujuan (misal: Uang Tunai)
+                    <label className="text-xs font-semibold text-slate-500 flex items-center gap-1">
+                      <ArrowRightLeft className="w-3.5 h-3.5" /> Pindah ke Dompet Tujuan
                     </label>
                     <select
                       required
                       value={txTargetWalletId}
                       onChange={(e) => setTxTargetWalletId(e.target.value)}
-                      className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300 bg-white"
+                      className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
                     >
                       {wallets.map((w) => (
                         <option key={w.id} value={w.id}>
@@ -1071,24 +1290,31 @@ export default function App() {
                   </div>
                 ) : (
                   <div>
-                    <label className="text-xs font-medium text-slate-600">Kategori</label>
-                    <select
-                      value={txCategoryId}
-                      onChange={(e) => setTxCategoryId(e.target.value)}
-                      className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300 bg-white"
-                    >
-                      <option value="">-- Pilih Kategori --</option>
-                      {filteredCategories.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
+                    <label className="text-xs font-semibold text-slate-500">Pilih Kategori</label>
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {filteredCategories.map((c) => {
+                        const selected = txCategoryId === c.id;
+                        return (
+                          <button
+                            type="button"
+                            key={c.id}
+                            onClick={() => setTxCategoryId(selected ? '' : c.id)}
+                            className={`px-3 py-2 rounded-2xl text-xs font-semibold border transition active:scale-95 ${
+                              selected
+                                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {c.name}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
                 <div>
-                  <label className="text-xs font-medium text-slate-600">Keterangan</label>
+                  <label className="text-xs font-semibold text-slate-500">Keterangan</label>
                   <input
                     type="text"
                     placeholder={
@@ -1100,14 +1326,14 @@ export default function App() {
                     }
                     value={txNote}
                     onChange={(e) => setTxNote(e.target.value)}
-                    className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300"
+                    className="w-full mt-1.5 px-4 py-3 text-xs rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={savingTx}
-                  className="w-full py-3 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
+                  className="w-full py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold shadow-lg shadow-slate-900/20 active:scale-[0.98] transition disabled:opacity-50"
                 >
                   {savingTx ? 'Menyimpan...' : 'Simpan Transaksi'}
                 </button>
@@ -1115,23 +1341,23 @@ export default function App() {
             </section>
           )}
 
-          {/* ==================== TAB 3: GAJI, TAGIHAN & CICILAN ==================== */}
+          {/* ==================== TAB 3: RUTIN, GAJI & CICILAN ==================== */}
           {activeTab === 'recurring' && (
-            <>
-              <section className="bg-white rounded-2xl border border-slate-200 p-4">
-                <h2 className="text-sm font-bold text-slate-900 mb-1">
+            <div className="space-y-5 animate-fade">
+              <section className="bg-white rounded-3xl border border-slate-200/70 shadow-xs p-5">
+                <h2 className="text-base font-extrabold text-slate-900">
                   Tambah Gaji, Tagihan, atau Cicilan
                 </h2>
-                <p className="text-[11px] text-slate-500 mb-3">
-                  Data di sini otomatis masuk ke Checklist Bulanan dan hitung proyeksi 12 bulan ke depan.
+                <p className="text-[11px] text-slate-500 mt-0.5 mb-4">
+                  Otomatis masuk Checklist Bulanan & hitungan proyeksi 12 bulan ke depan.
                 </p>
 
-                <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl mb-4 text-xs font-semibold">
+                <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl mb-4 text-xs font-bold">
                   <button
                     type="button"
                     onClick={() => setRecType('salary')}
-                    className={`py-2 rounded-lg ${
-                      recType === 'salary' ? 'bg-emerald-600 text-white' : 'text-slate-600'
+                    className={`py-2.5 rounded-xl transition ${
+                      recType === 'salary' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500'
                     }`}
                   >
                     Gaji Rutin
@@ -1139,26 +1365,26 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setRecType('installment')}
-                    className={`py-2 rounded-lg ${
-                      recType === 'installment' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                    className={`py-2.5 rounded-xl transition ${
+                      recType === 'installment' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
                     }`}
                   >
-                    Cicilan (Tenor)
+                    Cicilan
                   </button>
                   <button
                     type="button"
                     onClick={() => setRecType('fixed_bill')}
-                    className={`py-2 rounded-lg ${
-                      recType === 'fixed_bill' ? 'bg-amber-600 text-white' : 'text-slate-600'
+                    className={`py-2.5 rounded-xl transition ${
+                      recType === 'fixed_bill' ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-500'
                     }`}
                   >
-                    Tagihan Tetap
+                    Tagihan
                   </button>
                 </div>
 
-                <form onSubmit={handleAddRecurring} className="space-y-3">
+                <form onSubmit={handleAddRecurring} className="space-y-3.5">
                   <div>
-                    <label className="text-xs font-medium text-slate-600">
+                    <label className="text-xs font-semibold text-slate-500">
                       {recType === 'salary'
                         ? 'Nama Perusahaan / Sumber Gaji'
                         : recType === 'installment'
@@ -1177,25 +1403,25 @@ export default function App() {
                       }
                       value={recName}
                       onChange={(e) => setRecName(e.target.value)}
-                      className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300"
+                      className="w-full mt-1.5 px-4 py-3 text-xs font-medium rounded-2xl bg-slate-50 border border-slate-200"
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs font-medium text-slate-600">Nominal / Bulan (Rp)</label>
+                      <label className="text-xs font-semibold text-slate-500">Nominal / Bln (Rp)</label>
                       <input
                         type="number"
                         required
                         min="1"
-                        placeholder="Contoh: 1000000"
+                        placeholder="1000000"
                         value={recAmount}
                         onChange={(e) => setRecAmount(e.target.value)}
-                        className="w-full mt-1 px-3 py-2.5 text-xs font-semibold rounded-xl border border-slate-300"
+                        className="w-full mt-1.5 px-3.5 py-3 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
                       />
                     </div>
                     <div>
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-xs font-semibold text-slate-500">
                         {recType === 'salary' ? 'Tgl Cair' : 'Tgl Jatuh Tempo'}
                       </label>
                       <input
@@ -1204,14 +1430,14 @@ export default function App() {
                         max="31"
                         value={recDueDay}
                         onChange={(e) => setRecDueDay(e.target.value)}
-                        className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300"
+                        className="w-full mt-1.5 px-3.5 py-3 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs font-medium text-slate-600">
+                      <label className="text-xs font-semibold text-slate-500">
                         {recType === 'installment' ? 'Bulan Cicilan ke-1' : 'Mulai Bulan'}
                       </label>
                       <input
@@ -1219,29 +1445,29 @@ export default function App() {
                         required
                         value={recStartMonth}
                         onChange={(e) => setRecStartMonth(e.target.value)}
-                        className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300 bg-white"
+                        className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
                       />
                     </div>
 
                     {recType === 'installment' ? (
                       <div>
-                        <label className="text-xs font-medium text-slate-600">Total Tenor (Bulan)</label>
+                        <label className="text-xs font-semibold text-slate-500">Total Tenor (Bln)</label>
                         <input
                           type="number"
                           required
                           min="1"
                           value={recTenor}
                           onChange={(e) => setRecTenor(e.target.value)}
-                          className="w-full mt-1 px-3 py-2.5 text-xs font-semibold rounded-xl border border-slate-300"
+                          className="w-full mt-1.5 px-3.5 py-3 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
                         />
                       </div>
                     ) : (
                       <div>
-                        <label className="text-xs font-medium text-slate-600">Dompet Default</label>
+                        <label className="text-xs font-semibold text-slate-500">Dompet Default</label>
                         <select
                           value={recWalletId}
                           onChange={(e) => setRecWalletId(e.target.value)}
-                          className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300 bg-white"
+                          className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
                         >
                           {wallets.map((w) => (
                             <option key={w.id} value={w.id}>
@@ -1255,11 +1481,11 @@ export default function App() {
 
                   {recType === 'installment' && (
                     <div>
-                      <label className="text-xs font-medium text-slate-600">Dompet Pembayaran Default</label>
+                      <label className="text-xs font-semibold text-slate-500">Dompet Pembayaran</label>
                       <select
                         value={recWalletId}
                         onChange={(e) => setRecWalletId(e.target.value)}
-                        className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300 bg-white"
+                        className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
                       >
                         {wallets.map((w) => (
                           <option key={w.id} value={w.id}>
@@ -1271,23 +1497,23 @@ export default function App() {
                   )}
 
                   {recType === 'installment' && previewPayoffLabel && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-2.5 text-[11px] text-blue-800">
-                      Otomatis dihitung selama <strong>{recTenor}x</strong> hingga bulan terakhir:{' '}
-                      <strong>{previewPayoffLabel}</strong>. Setelah itu otomatis hilang dari proyeksi.
+                    <div className="bg-blue-50/90 border border-blue-200/80 rounded-2xl p-3 text-[11px] text-blue-800">
+                      Otomatis muncul selama <strong>{recTenor}x</strong> hingga bulan terakhir:{' '}
+                      <strong>{previewPayoffLabel}</strong>, lalu otomatis selesai.
                     </div>
                   )}
 
                   <button
                     type="submit"
-                    className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                    className="w-full py-3.5 rounded-2xl bg-slate-900 text-white text-xs font-bold shadow-md active:scale-[0.98] transition"
                   >
                     Simpan ke Daftar Rutin
                   </button>
                 </form>
               </section>
 
-              <section className="space-y-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <section className="space-y-2.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-0.5">
                   Daftar Aktif ({recurringItems.length})
                 </h3>
                 {recurringItems.map((item) => {
@@ -1295,11 +1521,11 @@ export default function App() {
                   return (
                     <div
                       key={item.id}
-                      className="bg-white p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between gap-2"
+                      className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-xs flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
                         <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                          className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${
                             item.item_type === 'salary'
                               ? 'bg-emerald-100 text-emerald-800'
                               : item.item_type === 'installment'
@@ -1313,21 +1539,22 @@ export default function App() {
                             ? `Cicilan ${item.total_tenor}x`
                             : 'Tagihan Tetap'}
                         </span>
-                        <p className="text-sm font-bold text-slate-900 mt-1 truncate">{item.name}</p>
+                        <p className="text-sm font-bold text-slate-900 mt-1.5 truncate">{item.name}</p>
                         <p className="text-[11px] text-slate-500">
                           {formatRupiah(item.amount)}/bln • Tgl {item.due_day} • Mulai{' '}
                           {formatMonthLabel(item.start_month)}
                         </p>
                         {statusNow && item.item_type === 'installment' && (
-                          <p className="text-[11px] font-semibold text-blue-600 mt-0.5">
+                          <p className="text-[11px] font-bold text-blue-600 mt-1">
                             Bulan ini: {statusNow.label}
                           </p>
                         )}
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleDeleteRecurring(item.id)}
-                        className="p-2 text-slate-400 hover:text-rose-600"
+                        onClick={() => requestDeleteRecurring(item)}
+                        className="p-2.5 rounded-2xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                        aria-label="Hapus item rutin"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1335,21 +1562,21 @@ export default function App() {
                   );
                 })}
               </section>
-            </>
+            </div>
           )}
 
           {/* ==================== TAB 4: PROYEKSI 12 BULAN ==================== */}
           {activeTab === 'forecast' && (
-            <section className="space-y-3">
-              <div className="bg-white p-4 rounded-2xl border border-slate-200">
-                <h2 className="text-sm font-bold text-slate-900">Proyeksi 12 Bulan ke Depan</h2>
+            <section className="space-y-3 animate-fade">
+              <div className="bg-white p-5 rounded-3xl border border-slate-200/70 shadow-xs">
+                <h2 className="text-base font-extrabold text-slate-900">Proyeksi 12 Bulan</h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Menghitung otomatis seluruh gaji multi-company, tagihan tetap, dan cicilan sampai lunas.
+                  Perkiraan otomatis total gaji, tagihan rutin, dan cicilan sampai lunas.
                 </p>
 
-                <div className="mt-3 pt-3 border-t border-slate-100">
-                  <label className="text-[11px] font-semibold text-slate-600">
-                    Opsional: Estimasi Belanja Harian Keluarga / Bulan (Rp)
+                <div className="mt-3.5 pt-3.5 border-t border-slate-100">
+                  <label className="text-[11px] font-bold text-slate-600">
+                    Estimasi Belanja Harian Keluarga / Bulan (Rp)
                   </label>
                   <input
                     type="number"
@@ -1360,7 +1587,7 @@ export default function App() {
                       localStorage.setItem('est_daily_budget', e.target.value);
                     }}
                     placeholder="Contoh: 3000000"
-                    className="w-full mt-1 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300"
+                    className="w-full mt-1.5 px-3.5 py-2.5 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
                   />
                 </div>
               </div>
@@ -1373,7 +1600,7 @@ export default function App() {
                 return (
                   <div
                     key={m.periodMonth}
-                    className="bg-white rounded-2xl border border-slate-200 overflow-hidden"
+                    className="bg-white rounded-3xl border border-slate-200/70 shadow-xs overflow-hidden"
                   >
                     <button
                       type="button"
@@ -1381,29 +1608,35 @@ export default function App() {
                       className="w-full p-4 text-left"
                     >
                       <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-bold text-slate-900">{m.label}</h3>
-                        {isExpanded ? (
-                          <ChevronUp className="w-4 h-4 text-slate-400" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4 text-slate-400" />
-                        )}
+                        <h3 className="text-sm font-extrabold text-slate-900">{m.label}</h3>
+                        <div className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-500">
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 mt-3 text-[11px]">
-                        <div>
-                          <p className="text-slate-400">Est. Gaji</p>
-                          <p className="font-bold text-emerald-700">{formatRupiah(m.totalSalary)}</p>
+                      <div className="grid grid-cols-3 gap-2 mt-3.5 text-[11px]">
+                        <div className="bg-emerald-50/70 rounded-2xl p-2.5">
+                          <p className="text-emerald-700/70 font-medium">Est. Gaji</p>
+                          <p className="font-extrabold text-emerald-700 mt-0.5 truncate">
+                            {formatRupiah(m.totalSalary)}
+                          </p>
                         </div>
-                        <div>
-                          <p className="text-slate-400">Tagihan+Cicilan</p>
-                          <p className="font-bold text-rose-600">{formatRupiah(m.totalCommitment)}</p>
+                        <div className="bg-rose-50/70 rounded-2xl p-2.5">
+                          <p className="text-rose-700/70 font-medium">Komitmen</p>
+                          <p className="font-extrabold text-rose-600 mt-0.5 truncate">
+                            {formatRupiah(m.totalCommitment)}
+                          </p>
                         </div>
-                        <div>
-                          <p className="text-slate-400">
-                            {estDaily > 0 ? 'Est. Sisa Bersih' : 'Sisa Dana'}
+                        <div className="bg-slate-100/80 rounded-2xl p-2.5">
+                          <p className="text-slate-500 font-medium">
+                            {estDaily > 0 ? 'Sisa Bersih' : 'Sisa Dana'}
                           </p>
                           <p
-                            className={`font-bold ${
+                            className={`font-extrabold mt-0.5 truncate ${
                               netAfterDaily >= 0 ? 'text-slate-900' : 'text-rose-700'
                             }`}
                           >
@@ -1413,8 +1646,8 @@ export default function App() {
                       </div>
 
                       {m.endingInstallments.length > 0 && (
-                        <div className="mt-2.5 flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-800 px-2.5 py-1.5 rounded-xl text-[11px] font-medium">
-                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <div className="mt-3 flex items-center gap-1.5 bg-emerald-50 border border-emerald-200/80 text-emerald-800 px-3 py-2 rounded-2xl text-[11px] font-bold">
+                          <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
                           <span>Lunas bulan ini: {m.endingInstallments.join(', ')}</span>
                         </div>
                       )}
@@ -1428,14 +1661,14 @@ export default function App() {
                           m.activeItems.map((it) => (
                             <div
                               key={it.id}
-                              className="flex items-center justify-between text-[11px] py-1"
+                              className="flex items-center justify-between text-[11px] py-1.5"
                             >
-                              <div>
-                                <span className="font-semibold text-slate-800">{it.name}</span>
+                              <div className="min-w-0 pr-2">
+                                <span className="font-bold text-slate-800">{it.name}</span>
                                 <span className="text-slate-500 ml-1.5">({it.status.label})</span>
                               </div>
                               <span
-                                className={`font-bold ${
+                                className={`font-extrabold shrink-0 ${
                                   it.item_type === 'salary' ? 'text-emerald-600' : 'text-rose-600'
                                 }`}
                               >
@@ -1452,22 +1685,192 @@ export default function App() {
               })}
             </section>
           )}
+
+          {/* ==================== TAB 5: KELUARGA & AKUN ==================== */}
+          {activeTab === 'family' && (
+            <section className="space-y-4 animate-fade">
+              <div className="bg-white p-5 rounded-3xl border border-slate-200/70 shadow-xs">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Buku Keuangan Aktif
+                </p>
+                <h2 className="text-lg font-extrabold text-slate-900 mt-0.5">{family?.name}</h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Anggota terhubung ({members.length}):{' '}
+                  <strong className="text-slate-700">
+                    {members.map((m) => m.display_name).join(', ')}
+                  </strong>
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => setInviteSheetOpen(true)}
+                  className="mt-4 w-full py-3 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                >
+                  <Copy className="w-4 h-4" /> Lihat & Salin Kode Undangan Pasangan
+                </button>
+              </div>
+
+              <div className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-xs space-y-2">
+                <button
+                  type="button"
+                  onClick={openNewWalletSheet}
+                  className="w-full p-3 rounded-2xl hover:bg-slate-50 flex items-center justify-between text-xs font-bold text-slate-700 transition"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Wallet className="w-4 h-4 text-slate-400" /> Tambah Dompet / Rekening Baru
+                  </span>
+                  <Plus className="w-4 h-4 text-slate-400" />
+                </button>
+
+                {deferredPrompt && (
+                  <button
+                    type="button"
+                    onClick={handleInstallPWA}
+                    className="w-full p-3 rounded-2xl hover:bg-emerald-50 flex items-center justify-between text-xs font-bold text-emerald-700 transition"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Download className="w-4 h-4" /> Instal Aplikasi ke Layar Utama
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={requestLogout}
+                  className="w-full p-3 rounded-2xl hover:bg-rose-50 flex items-center justify-between text-xs font-bold text-rose-600 transition"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <LogOut className="w-4 h-4" /> Keluar dari Akun
+                  </span>
+                </button>
+              </div>
+            </section>
+          )}
         </main>
 
-        {/* Modal Konfirmasi Terima Gaji / Bayar Cicilan */}
-        {confirmItem && (
-          <div className="fixed inset-0 bg-black/50 z-40 flex items-end sm:items-center justify-center p-4">
-            <div className="w-full max-w-sm bg-white rounded-2xl p-5 space-y-3">
-              <h3 className="text-sm font-bold text-slate-900">
-                {confirmItem.item_type === 'salary' ? 'Konfirmasi Gaji Masuk' : 'Konfirmasi Pembayaran'}
-              </h3>
-              <p className="text-xs text-slate-500">
-                {confirmItem.name} • {confirmItem.status.label}
-              </p>
+        {/* ==================== BOTTOM SHEET: TAMBAH / EDIT DOMPET ==================== */}
+        {walletSheetOpen && (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 flex items-end justify-center animate-fade">
+            <div className="w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
+              <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900">
+                  {editingWallet ? 'Edit Dompet' : 'Tambah Dompet Baru'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setWalletSheetOpen(false)}
+                  className="p-2 rounded-full bg-slate-100 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-              <form onSubmit={handleConfirmRecurring} className="space-y-3">
+              <form onSubmit={handleSaveWallet} className="space-y-3.5">
                 <div>
-                  <label className="text-xs font-medium text-slate-600">
+                  <label className="text-xs font-semibold text-slate-500">Nama Dompet</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Contoh: BCA, Mandiri, GoPay, Cash"
+                    value={walletNameInput}
+                    onChange={(e) => setWalletNameInput(e.target.value)}
+                    className="w-full mt-1.5 px-4 py-3 text-sm font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">Jenis</label>
+                  <div className="grid grid-cols-3 gap-2 mt-1.5">
+                    {[
+                      { id: 'bank', label: 'Bank', icon: Landmark },
+                      { id: 'ewallet', label: 'E-Wallet', icon: Smartphone },
+                      { id: 'cash', label: 'Tunai', icon: Banknote },
+                    ].map((t) => {
+                      const TIcon = t.icon;
+                      const active = walletTypeInput === t.id;
+                      return (
+                        <button
+                          type="button"
+                          key={t.id}
+                          onClick={() => setWalletTypeInput(t.id)}
+                          className={`py-2.5 px-2 rounded-2xl border text-xs font-bold flex flex-col items-center gap-1 transition ${
+                            active
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-50 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          <TIcon className="w-4 h-4" />
+                          <span>{t.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">
+                    {editingWallet ? 'Saldo Saat Ini (Rp)' : 'Saldo Awal (Rp)'}
+                  </label>
+                  <input
+                    type="number"
+                    placeholder="0"
+                    value={walletBalanceInput}
+                    onChange={(e) => setWalletBalanceInput(e.target.value)}
+                    className="w-full mt-1.5 px-4 py-3 text-base font-extrabold rounded-2xl bg-slate-50 border border-slate-200"
+                  />
+                </div>
+
+                <div className="flex gap-2 pt-1">
+                  {editingWallet && (
+                    <button
+                      type="button"
+                      onClick={() => requestDeleteWallet(editingWallet)}
+                      className="px-4 py-3.5 rounded-2xl bg-rose-50 text-rose-600 text-xs font-bold"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className="flex-1 py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold shadow-md active:scale-[0.98] transition"
+                  >
+                    {editingWallet ? 'Simpan Perubahan' : 'Tambahkan Dompet'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== BOTTOM SHEET: KONFIRMASI GAJI / CICILAN ==================== */}
+        {confirmItem && (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 flex items-end justify-center animate-fade">
+            <div className="w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
+              <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {confirmItem.item_type === 'salary'
+                      ? 'Konfirmasi Gaji Masuk'
+                      : 'Konfirmasi Pembayaran'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {confirmItem.name} • {confirmItem.status.label}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConfirmItem(null)}
+                  className="p-2 rounded-full bg-slate-100 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmRecurring} className="space-y-3.5">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">
                     Nominal Aktual (bisa ubah jika ada lembur/denda)
                   </label>
                   <input
@@ -1475,17 +1878,17 @@ export default function App() {
                     required
                     value={confirmAmount}
                     onChange={(e) => setConfirmAmount(e.target.value)}
-                    className="w-full mt-1 px-3 py-2.5 text-sm font-bold rounded-xl border border-slate-300"
+                    className="w-full mt-1.5 px-4 py-3 text-lg font-extrabold rounded-2xl bg-slate-50 border border-slate-200"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-slate-600">
+                  <label className="text-xs font-semibold text-slate-500">
                     {confirmItem.item_type === 'salary' ? 'Masuk ke Dompet' : 'Bayar dari Dompet'}
                   </label>
                   <select
                     value={confirmWalletId}
                     onChange={(e) => setConfirmWalletId(e.target.value)}
-                    className="w-full mt-1 px-3 py-2.5 text-xs rounded-xl border border-slate-300 bg-white"
+                    className="w-full mt-1.5 px-3.5 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
                   >
                     {wallets.map((w) => (
                       <option key={w.id} value={w.id}>
@@ -1494,46 +1897,164 @@ export default function App() {
                     ))}
                   </select>
                 </div>
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmItem(null)}
-                    className="py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
-                  >
-                    Konfirmasi
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  className={`w-full py-3.5 rounded-2xl text-white text-sm font-bold shadow-md active:scale-[0.98] transition ${
+                    confirmItem.item_type === 'salary' ? 'bg-emerald-600' : 'bg-slate-900'
+                  }`}
+                >
+                  {confirmItem.item_type === 'salary' ? 'Catat Gaji Masuk' : 'Konfirmasi Bayar'}
+                </button>
               </form>
             </div>
           </div>
         )}
 
-        {/* Navigasi Bawah */}
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-200 px-2 py-2 grid grid-cols-4 z-30">
+        {/* ==================== BOTTOM SHEET: UNDANG PASANGAN ==================== */}
+        {inviteSheetOpen && (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 flex items-end justify-center animate-fade">
+            <div className="w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
+              <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900">Undang Pasangan</h3>
+                <button
+                  type="button"
+                  onClick={() => setInviteSheetOpen(false)}
+                  className="p-2 rounded-full bg-slate-100 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Kirimkan kode ini ke pasangan Anda. Saat pasangan mendaftar, pilih tab{' '}
+                <strong>Gabung Pasangan</strong> lalu tempel kode ini agar kalian berbagi buku keuangan
+                yang sama.
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-center">
+                <p className="text-[11px] font-mono font-bold text-slate-800 break-all select-all">
+                  {family?.id}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCopyFamilyCode}
+                className="w-full py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition"
+              >
+                {copiedCode ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-400" /> Kode Tersalin!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" /> Salin Kode Keluarga
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== IN-APP POP-UP DIALOG (ANTI POP-UP ANDROID/WINDOWS) ==================== */}
+        {dialog && (
+          <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-50 flex items-center justify-center p-6 animate-fade">
+            <div className="w-full max-w-xs bg-white rounded-[28px] p-6 text-center shadow-2xl animate-pop">
+              <div
+                className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center mb-3 ${
+                  dialog.tone === 'danger'
+                    ? 'bg-rose-50 text-rose-600'
+                    : 'bg-slate-100 text-slate-800'
+                }`}
+              >
+                {dialog.tone === 'danger' ? (
+                  <AlertTriangle className="w-6 h-6" />
+                ) : (
+                  <LogOut className="w-5 h-5" />
+                )}
+              </div>
+              <h3 className="text-base font-extrabold text-slate-900">{dialog.title}</h3>
+              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{dialog.message}</p>
+
+              <div className="grid grid-cols-2 gap-2.5 mt-5">
+                <button
+                  type="button"
+                  onClick={() => setDialog(null)}
+                  className="py-3 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold active:scale-95 transition"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const fn = dialog.onConfirm;
+                    setDialog(null);
+                    if (fn) await fn();
+                  }}
+                  className={`py-3 rounded-2xl text-white text-xs font-bold shadow-sm active:scale-95 transition ${
+                    dialog.tone === 'danger' ? 'bg-rose-600' : 'bg-slate-900'
+                  }`}
+                >
+                  {dialog.confirmText || 'Lanjutkan'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== NAVIGASI BAWAH MODERN + TOMBOL (+) TENGAH ==================== */}
+        <nav
+          style={{ paddingBottom: 'calc(0.55rem + env(safe-area-inset-bottom))' }}
+          className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-2 pt-2 grid grid-cols-5 items-end z-30 shadow-[0_-8px_30px_rgba(15,23,42,0.06)]"
+        >
           {[
             { id: 'home', label: 'Beranda', icon: Home },
-            { id: 'add', label: 'Catat +', icon: PlusCircle },
             { id: 'recurring', label: 'Rutin', icon: Repeat },
+            { id: 'add', label: 'Catat', icon: Plus, isCenter: true },
             { id: 'forecast', label: 'Proyeksi', icon: TrendingUp },
+            { id: 'family', label: 'Keluarga', icon: Users },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
+
+            if (tab.isCenter) {
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab('add')}
+                  className="flex flex-col items-center -mt-6 group"
+                >
+                  <div
+                    className={`w-13 h-13 p-3.5 rounded-full shadow-lg flex items-center justify-center transition active:scale-90 ${
+                      active
+                        ? 'bg-emerald-600 text-white shadow-emerald-600/35 ring-4 ring-emerald-100'
+                        : 'bg-slate-900 text-white shadow-slate-900/30 ring-4 ring-white'
+                    }`}
+                  >
+                    <Plus className="w-6 h-6 stroke-[2.5]" />
+                  </div>
+                  <span
+                    className={`text-[10px] mt-1 font-bold ${
+                      active ? 'text-emerald-600' : 'text-slate-500'
+                    }`}
+                  >
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            }
+
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-col items-center gap-0.5 py-1 rounded-xl transition ${
-                  active ? 'text-slate-900 font-bold' : 'text-slate-400'
+                className={`flex flex-col items-center gap-0.5 py-1 rounded-2xl transition ${
+                  active ? 'text-slate-900 font-bold' : 'text-slate-400 font-medium'
                 }`}
               >
-                <Icon className={`w-5 h-5 ${active ? 'stroke-[2.5]' : ''}`} />
+                <Icon className={`w-5 h-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
                 <span className="text-[10px]">{tab.label}</span>
               </button>
             );
