@@ -53,6 +53,13 @@ function getCurrentMonthInput() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function getInitials(name) {
+  if (!name) return '?';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
 function getWalletTheme(type) {
   if (type === 'bank') {
     return {
@@ -103,6 +110,18 @@ export default function App() {
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState(null);
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
+
+  // Bottom Sheet Edit Nama Buku Keluarga
+  const [familySheetOpen, setFamilySheetOpen] = useState(false);
+  const [editFamilyNameInput, setEditFamilyNameInput] = useState('');
+  const [savingFamily, setSavingFamily] = useState(false);
+
+  // Bottom Sheet Edit Akun Anggota
+  const [editingMember, setEditingMember] = useState(null);
+  const [editMemberName, setEditMemberName] = useState('');
+  const [editMemberUsername, setEditMemberUsername] = useState('');
+  const [editMemberPassword, setEditMemberPassword] = useState('');
+  const [savingMember, setSavingMember] = useState(false);
 
   // Auth Form
   const [authMode, setAuthMode] = useState('login');
@@ -254,9 +273,9 @@ export default function App() {
       const lastDay = new Date(currentYear, currentMonthIndex + 1, 0).getDate();
       const monthEnd = `${currentYear}-${String(currentMonthIndex + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-      const [famRes, memRes, walRes, catRes, recRes, txRes] = await Promise.all([
+      const [famRes, memRpcRes, walRes, catRes, recRes, txRes] = await Promise.all([
         supabase.from('families').select('*').eq('id', prof.family_id).single(),
-        supabase.from('profiles').select('id, display_name').eq('family_id', prof.family_id),
+        supabase.rpc('get_family_members'),
         supabase.from('wallets').select('*').order('created_at', { ascending: true }),
         supabase.from('categories').select('*').order('name', { ascending: true }),
         supabase.from('recurring_items').select('*').order('due_day', { ascending: true }),
@@ -270,7 +289,17 @@ export default function App() {
       ]);
 
       setFamily(famRes.data || null);
-      setMembers(memRes.data || []);
+
+      if (!memRpcRes.error && Array.isArray(memRpcRes.data)) {
+        setMembers(memRpcRes.data);
+      } else {
+        const fallbackMem = await supabase
+          .from('profiles')
+          .select('id, display_name')
+          .eq('family_id', prof.family_id);
+        setMembers(fallbackMem.data || []);
+      }
+
       const wList = walRes.data || [];
       setWallets(wList);
       setCategories(catRes.data || []);
@@ -397,6 +426,138 @@ export default function App() {
     } finally {
       setAuthSubmitting(false);
     }
+  }
+
+  // Edit Nama Buku Keuangan
+  function openEditFamilySheet() {
+    setEditFamilyNameInput(family?.name || '');
+    setFamilySheetOpen(true);
+  }
+
+  async function handleUpdateFamilyName(e) {
+    e.preventDefault();
+    if (!editFamilyNameInput.trim() || !family?.id) return;
+    setSavingFamily(true);
+    try {
+      const { error } = await supabase
+        .from('families')
+        .update({ name: editFamilyNameInput.trim() })
+        .eq('id', family.id);
+      if (error) throw error;
+      setFamilySheetOpen(false);
+      await loadUserAndData(session.user.id);
+      showToast('Nama buku keuangan diperbarui');
+    } catch (err) {
+      showToast(err.message || 'Gagal memperbarui nama buku', 'error');
+    } finally {
+      setSavingFamily(false);
+    }
+  }
+
+  // Edit Akun Anggota / Akun Sendiri
+  function openEditMemberSheet(member) {
+    const isSelf = member.id === profile?.id;
+    const currentUsername =
+      member.username ||
+      (isSelf && session?.user?.email ? session.user.email.split('@')[0] : '');
+    setEditingMember(member);
+    setEditMemberName(member.display_name || '');
+    setEditMemberUsername(currentUsername);
+    setEditMemberPassword('');
+  }
+
+  async function handleSaveMember(e) {
+    e.preventDefault();
+    if (!editingMember || !editMemberName.trim()) {
+      return showToast('Nama panggilan tidak boleh kosong', 'error');
+    }
+
+    const isSelf = editingMember.id === profile?.id;
+    setSavingMember(true);
+    try {
+      // 1. Update nama panggilan di tabel profiles
+      const { error: profErr } = await supabase
+        .from('profiles')
+        .update({ display_name: editMemberName.trim() })
+        .eq('id', editingMember.id);
+      if (profErr) throw profErr;
+
+      // 2. Khusus akun sendiri: cek apakah ada perubahan username atau password
+      if (isSelf) {
+        const authUpdates = {};
+        const currentUsername = session?.user?.email?.split('@')[0] || '';
+        const cleanNextUsername = editMemberUsername
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9._-]/g, '');
+
+        if (cleanNextUsername && cleanNextUsername !== currentUsername) {
+          if (cleanNextUsername.length < 3) {
+            throw new Error('Username minimal 3 huruf/angka tanpa spasi.');
+          }
+          authUpdates.email = `${cleanNextUsername}@keluargaku.app`;
+        }
+
+        if (editMemberPassword) {
+          if (editMemberPassword.length < 6) {
+            throw new Error('Password baru minimal 6 karakter.');
+          }
+          authUpdates.password = editMemberPassword;
+        }
+
+        if (Object.keys(authUpdates).length > 0) {
+          const { error: authErr } = await supabase.auth.updateUser(authUpdates);
+          if (authErr) {
+            if (authErr.message.toLowerCase().includes('already')) {
+              throw new Error('Username tersebut sudah dipakai akun lain.');
+            }
+            throw authErr;
+          }
+        }
+      }
+
+      setEditingMember(null);
+      await loadUserAndData(session.user.id);
+      showToast('Data akun berhasil diperbarui');
+    } catch (err) {
+      showToast(err.message || 'Gagal memperbarui akun', 'error');
+    } finally {
+      setSavingMember(false);
+    }
+  }
+
+  // Hapus Akun Anggota / Akun Sendiri
+  function requestDeleteMember(member) {
+    const isSelf = member.id === profile?.id;
+    setEditingMember(null);
+    setDialog({
+      title: isSelf ? 'Hapus Akun Anda Permanen?' : `Hapus Akun "${member.display_name}"?`,
+      message: isSelf
+        ? 'Akun Anda akan dihapus permanen dan otomatis keluar dari aplikasi. Riwayat transaksi keluarga yang sudah dicatat tetap aman.'
+        : `Akun "${member.display_name}" akan dikeluarkan dan tidak bisa login lagi. Seluruh riwayat transaksi keluarga tetap aman.`,
+      confirmText: isSelf ? 'Ya, Hapus Akun Saya' : 'Hapus Akun',
+      tone: 'danger',
+      onConfirm: async () => {
+        const { error } = await supabase.rpc('delete_family_member', {
+          p_target_user_id: member.id,
+        });
+        if (error) {
+          return showToast(
+            error.message.includes('function')
+              ? 'Jalankan dulu skrip SQL delete_family_member di Supabase'
+              : error.message,
+            'error'
+          );
+        }
+        if (isSelf) {
+          await supabase.auth.signOut();
+          showToast('Akun Anda berhasil dihapus');
+        } else {
+          await loadUserAndData(session.user.id);
+          showToast(`Akun "${member.display_name}" berhasil dihapus`);
+        }
+      },
+    });
   }
 
   function openNewWalletSheet() {
@@ -578,7 +739,6 @@ export default function App() {
     showToast('Jadwal rutin berhasil disimpan!');
   }
 
-  // Buka Bottom Sheet Edit Gaji / Cicilan / Tagihan
   function openEditRecurringSheet(item) {
     setEditingRec(item);
     setEditRecType(item.item_type);
@@ -1780,20 +1940,29 @@ export default function App() {
             </section>
           )}
 
-          {/* ==================== TAB 5: KELUARGA & AKUN ==================== */}
+          {/* ==================== TAB 5: KELUARGA & KELOLA AKUN ==================== */}
           {activeTab === 'family' && (
             <section className="space-y-4 animate-fade">
+              {/* Kartu Nama Buku Keuangan */}
               <div className="bg-white p-5 rounded-3xl border border-slate-200/70 shadow-sm">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Buku Keuangan Aktif
-                </p>
-                <h2 className="text-lg font-extrabold text-slate-900 mt-0.5">{family?.name}</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Anggota terhubung ({members.length}):{' '}
-                  <strong className="text-slate-700">
-                    {members.map((m) => m.display_name).join(', ')}
-                  </strong>
-                </p>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Buku Keuangan Aktif
+                    </p>
+                    <h2 className="text-lg font-extrabold text-slate-900 mt-0.5 truncate">
+                      {family?.name}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openEditFamilySheet}
+                    className="p-2.5 rounded-2xl bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900 active:scale-95 transition shrink-0"
+                    aria-label="Edit nama buku keuangan"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                </div>
 
                 <button
                   type="button"
@@ -1804,6 +1973,80 @@ export default function App() {
                 </button>
               </div>
 
+              {/* Daftar Akun Terdaftar (Edit & Hapus) */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Akun Terdaftar ({members.length})
+                  </h3>
+                </div>
+
+                <div className="bg-white rounded-3xl border border-slate-200/70 shadow-sm divide-y divide-slate-100 overflow-hidden">
+                  {members.map((m) => {
+                    const isSelf = m.id === profile?.id;
+                    const displayUsername =
+                      m.username ||
+                      (isSelf && session?.user?.email ? session.user.email.split('@')[0] : '');
+
+                    return (
+                      <div
+                        key={m.id}
+                        className="p-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-10 h-10 rounded-2xl flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                              isSelf
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {getInitials(m.display_name)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-sm font-bold text-slate-900 truncate">
+                                {m.display_name}
+                              </p>
+                              {isSelf && (
+                                <span className="shrink-0 text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">
+                                  Anda
+                                </span>
+                              )}
+                            </div>
+                            {displayUsername && (
+                              <p className="text-[11px] text-slate-400 truncate">
+                                @{displayUsername}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditMemberSheet(m)}
+                            className="p-2.5 rounded-2xl bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900 active:scale-95 transition"
+                            aria-label="Edit akun"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => requestDeleteMember(m)}
+                            className="p-2.5 rounded-2xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 transition"
+                            aria-label="Hapus akun"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Pengaturan Lainnya */}
               <div className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-sm space-y-2">
                 <button
                   type="button"
@@ -1841,6 +2084,141 @@ export default function App() {
             </section>
           )}
         </main>
+
+        {/* ==================== BOTTOM SHEET: EDIT NAMA BUKU KELUARGA ==================== */}
+        {familySheetOpen && (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 flex items-end justify-center animate-fade">
+            <div className="w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
+              <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900">Edit Buku Keuangan</h3>
+                <button
+                  type="button"
+                  onClick={() => setFamilySheetOpen(false)}
+                  className="p-2 rounded-full bg-slate-100 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleUpdateFamilyName} className="space-y-3.5">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">Nama Buku Keuangan</label>
+                  <input
+                    type="text"
+                    required
+                    value={editFamilyNameInput}
+                    onChange={(e) => setEditFamilyNameInput(e.target.value)}
+                    placeholder="Contoh: Keuangan Keluarga Imanto"
+                    className="w-full mt-1.5 px-4 py-3 text-sm font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingFamily}
+                  className="w-full py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold shadow-md active:scale-[0.98] transition disabled:opacity-50"
+                >
+                  {savingFamily ? 'Menyimpan...' : 'Simpan Nama Buku'}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== BOTTOM SHEET: EDIT AKUN ANGGOTA ==================== */}
+        {editingMember && (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 flex items-end justify-center animate-fade">
+            <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
+              <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {editingMember.id === profile?.id ? 'Edit Akun Anda' : 'Edit Akun Anggota'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {editingMember.id === profile?.id
+                      ? 'Ubah nama panggilan, username, atau password login'
+                      : 'Ubah nama panggilan atau hapus akses anggota ini'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingMember(null)}
+                  className="p-2 rounded-full bg-slate-100 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveMember} className="space-y-3.5">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">Nama Panggilan</label>
+                  <input
+                    type="text"
+                    required
+                    value={editMemberName}
+                    onChange={(e) => setEditMemberName(e.target.value)}
+                    placeholder="Contoh: Ayah / Bunda"
+                    className="w-full mt-1.5 px-4 py-3 text-sm font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                  />
+                </div>
+
+                {editingMember.id === profile?.id ? (
+                  <>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-500">
+                        Username Login (opsional)
+                      </label>
+                      <input
+                        type="text"
+                        autoCapitalize="none"
+                        value={editMemberUsername}
+                        onChange={(e) => setEditMemberUsername(e.target.value)}
+                        placeholder="Minimal 3 karakter tanpa spasi"
+                        className="w-full mt-1.5 px-4 py-3 text-sm font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-500">
+                        Password Baru (kosongkan jika tidak ingin ganti)
+                      </label>
+                      <input
+                        type="password"
+                        value={editMemberPassword}
+                        onChange={(e) => setEditMemberPassword(e.target.value)}
+                        placeholder="Minimal 6 karakter"
+                        className="w-full mt-1.5 px-4 py-3 text-sm rounded-2xl bg-slate-50 border border-slate-200"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 text-[11px] text-slate-500 leading-relaxed">
+                    Untuk keamanan, username dan password hanya bisa diubah saat login menggunakan akun
+                    tersebut, atau hapus akun ini lalu buat akun baru.
+                  </div>
+                )}
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => requestDeleteMember(editingMember)}
+                    className="px-4 py-3.5 rounded-2xl bg-rose-50 text-rose-600 text-xs font-bold active:scale-95 transition"
+                    aria-label="Hapus akun"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingMember}
+                    className="flex-1 py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold shadow-md active:scale-[0.98] transition disabled:opacity-50"
+                  >
+                    {savingMember ? 'Menyimpan...' : 'Simpan Perubahan'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* ==================== BOTTOM SHEET: EDIT GAJI / CICILAN / TAGIHAN ==================== */}
         {editingRec && (
