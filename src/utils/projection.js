@@ -1,11 +1,42 @@
-// Format angka ke Rupiah (contoh: Rp 1.500.000)
+// Format angka ke Rupiah dengan pemisah titik ribuan pasti (contoh: Rp 1.500.000)
 export function formatRupiah(amount) {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(Number(amount || 0));
+  const num = Math.round(Number(amount || 0));
+  const isNegative = num < 0;
+  const formatted = Math.abs(num)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${isNegative ? '-' : ''}Rp ${formatted}`;
+}
+
+// Format angka bertitik saat diketik di kolom input (contoh: "1500000" -> "1.500.000")
+export function formatInputRibuan(value, allowNegative = false) {
+  if (value === null || value === undefined || value === '') return '';
+  const str = String(value);
+  const isNegative = allowNegative && str.trim().startsWith('-');
+  const digits = str.replace(/\D/g, '');
+  if (!digits) return isNegative ? '-' : '';
+  const formatted = digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return isNegative ? `-${formatted}` : formatted;
+}
+
+// Bersihkan input ketikan menjadi string digit murni untuk disimpan di state
+export function cleanNumericInput(value, allowNegative = false) {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  const isNegative = allowNegative && str.trim().startsWith('-');
+  const digits = str.replace(/\D/g, '');
+  return isNegative ? `-${digits}` : digits;
+}
+
+// Ubah teks bertitik ("1.500.000") kembali ke angka murni (1500000) untuk database
+export function parseInputRibuan(value, allowNegative = false) {
+  if (value === null || value === undefined || value === '') return 0;
+  const str = String(value);
+  const isNegative = allowNegative && str.trim().startsWith('-');
+  const digits = str.replace(/\D/g, '');
+  if (!digits) return 0;
+  const num = Number(digits);
+  return isNegative ? -num : num;
 }
 
 // Ubah Date menjadi string 'YYYY-MM-01'

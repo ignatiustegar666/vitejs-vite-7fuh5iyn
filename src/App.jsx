@@ -31,6 +31,9 @@ import {
 import { supabase } from './lib/supabase';
 import {
   formatRupiah,
+  formatInputRibuan,
+  cleanNumericInput,
+  parseInputRibuan,
   toPeriodMonth,
   formatMonthLabel,
   getItemStatusForMonth,
@@ -87,22 +90,21 @@ export default function App() {
   const [loadingData, setLoadingData] = useState(false);
 
   // Navigasi & UI Modern
-  const [activeTab, setActiveTab] = useState('home'); // home | recurring | add | forecast | family
+  const [activeTab, setActiveTab] = useState('home');
   const [hideBalance, setHideBalance] = useState(false);
   const [toast, setToast] = useState({ message: '', type: 'success' });
   const [copiedCode, setCopiedCode] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
 
-  // In-App Custom Dialog (pengganti window.confirm)
+  // In-App Custom Dialog
   const [dialog, setDialog] = useState(null);
-  // dialog: { title, message, confirmText, tone: 'danger' | 'primary', onConfirm }
 
   // Bottom Sheets
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState(null);
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
 
-  // Auth Form (Username + Password)
+  // Auth Form
   const [authMode, setAuthMode] = useState('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -115,7 +117,7 @@ export default function App() {
   const [familyName, setFamilyName] = useState('Keuangan Keluarga');
   const [joinCode, setJoinCode] = useState('');
 
-  // Form Dompet (Tambah / Edit)
+  // Form Dompet
   const [walletNameInput, setWalletNameInput] = useState('');
   const [walletTypeInput, setWalletTypeInput] = useState('bank');
   const [walletBalanceInput, setWalletBalanceInput] = useState('');
@@ -146,7 +148,9 @@ export default function App() {
 
   // Proyeksi
   const [dailyBudgetEst, setDailyBudgetEst] = useState(() => {
-    return localStorage.getItem('est_daily_budget') || '0';
+    const saved = localStorage.getItem('est_daily_budget');
+    const num = parseInputRibuan(saved);
+    return num > 0 ? String(num) : '';
   });
   const [expandedMonth, setExpandedMonth] = useState(null);
 
@@ -160,7 +164,6 @@ export default function App() {
     setTimeout(() => setToast({ message: '', type: 'success' }), 2800);
   };
 
-  // Tangkap tombol instal PWA otomatis di Android Chrome
   useEffect(() => {
     const handleBeforeInstall = (e) => {
       e.preventDefault();
@@ -275,12 +278,10 @@ export default function App() {
     }
   }
 
-  // Lookup maps
   const walletMap = useMemo(() => Object.fromEntries(wallets.map((w) => [w.id, w])), [wallets]);
   const categoryMap = useMemo(() => Object.fromEntries(categories.map((c) => [c.id, c])), [categories]);
   const memberMap = useMemo(() => Object.fromEntries(members.map((m) => [m.id, m.display_name])), [members]);
 
-  // Ringkasan saldo & arus kas bulan ini
   const totalBalance = useMemo(
     () => wallets.reduce((sum, w) => sum + Number(w.balance || 0), 0),
     [wallets]
@@ -321,7 +322,6 @@ export default function App() {
     [recurringItems, currentYear, currentMonthIndex]
   );
 
-  // Handlers Auth
   async function handleAuthSubmit(e) {
     e.preventDefault();
     setAuthError('');
@@ -388,7 +388,6 @@ export default function App() {
     }
   }
 
-  // Buka Bottom Sheet Tambah / Edit Dompet
   function openNewWalletSheet() {
     setEditingWallet(null);
     setWalletNameInput('');
@@ -401,13 +400,15 @@ export default function App() {
     setEditingWallet(w);
     setWalletNameInput(w.name);
     setWalletTypeInput(w.type);
-    setWalletBalanceInput(String(w.balance));
+    const rounded = Math.round(Number(w.balance || 0));
+    setWalletBalanceInput(rounded === 0 ? '' : String(rounded));
     setWalletSheetOpen(true);
   }
 
   async function handleSaveWallet(e) {
     e.preventDefault();
     if (!walletNameInput.trim()) return;
+    const balanceNum = parseInputRibuan(walletBalanceInput, true);
 
     if (editingWallet) {
       const { error } = await supabase
@@ -415,7 +416,7 @@ export default function App() {
         .update({
           name: walletNameInput.trim(),
           type: walletTypeInput,
-          balance: Number(walletBalanceInput || 0),
+          balance: balanceNum,
         })
         .eq('id', editingWallet.id);
       if (error) return showToast('Gagal memperbarui dompet', 'error');
@@ -425,7 +426,7 @@ export default function App() {
         family_id: profile.family_id,
         name: walletNameInput.trim(),
         type: walletTypeInput,
-        balance: Number(walletBalanceInput || 0),
+        balance: balanceNum,
       });
       if (error) return showToast('Gagal menambah dompet', 'error');
       showToast('Dompet baru ditambahkan');
@@ -456,7 +457,7 @@ export default function App() {
 
   async function handleAddTransaction(e) {
     e.preventDefault();
-    const amountNum = Number(txAmount);
+    const amountNum = parseInputRibuan(txAmount);
     if (!amountNum || amountNum <= 0) return showToast('Masukkan nominal yang valid', 'error');
     if (!txWalletId) return showToast('Pilih dompet terlebih dahulu', 'error');
     if (txType === 'transfer' && (!txTargetWalletId || txWalletId === txTargetWalletId)) {
@@ -494,7 +495,7 @@ export default function App() {
   async function handleConfirmRecurring(e) {
     e.preventDefault();
     if (!confirmItem) return;
-    const amt = Number(confirmAmount);
+    const amt = parseInputRibuan(confirmAmount);
     if (!amt || amt <= 0) return showToast('Nominal tidak valid', 'error');
 
     const isSalary = confirmItem.item_type === 'salary';
@@ -542,7 +543,7 @@ export default function App() {
 
   async function handleAddRecurring(e) {
     e.preventDefault();
-    const amt = Number(recAmount);
+    const amt = parseInputRibuan(recAmount);
     if (!recName.trim() || !amt || amt <= 0) return showToast('Lengkapi nama & nominal', 'error');
 
     const payload = {
@@ -816,7 +817,7 @@ export default function App() {
 
   const filteredCategories = categories.filter((c) => c.type === txType);
 
-  // ==================== APLIKASI UTAMA (MODERN APP UI) ====================
+  // ==================== APLIKASI UTAMA ====================
   return (
     <div className="min-h-screen bg-slate-200/70 flex justify-center">
       <div className="w-full max-w-md min-h-screen bg-[#f6f8fb] relative pb-28 shadow-2xl">
@@ -842,7 +843,6 @@ export default function App() {
 
         {/* Header Modern Bergradasi */}
         <header className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-[#131d36] to-[#0f2928] text-white px-5 pt-5 pb-6 rounded-b-[32px] shadow-lg shadow-slate-900/15">
-          {/* Aksen lingkaran lembut di belakang */}
           <div className="absolute -top-12 -right-10 w-40 h-40 rounded-full bg-emerald-400/15 blur-2xl pointer-events-none" />
           <div className="absolute -bottom-16 -left-10 w-40 h-40 rounded-full bg-blue-500/15 blur-2xl pointer-events-none" />
 
@@ -877,7 +877,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* Kartu Ringkasan Masuk & Keluar Glassmorphic */}
           <div className="relative grid grid-cols-2 gap-3 mt-5">
             <div className="bg-white/10 backdrop-blur-md border border-white/10 rounded-2xl p-3.5">
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
@@ -906,7 +905,6 @@ export default function App() {
         </header>
 
         <main className="px-4 pt-4 space-y-5">
-          {/* Spanduk 1-Klik Pasang Aplikasi (otomatis muncul jika siap install di Android) */}
           {deferredPrompt && (
             <div className="bg-gradient-to-r from-emerald-600 to-teal-600 text-white p-3.5 rounded-2xl shadow-md flex items-center justify-between gap-3 animate-pop">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -923,7 +921,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleInstallPWA}
-                className="shrink-0 bg-white text-emerald-700 text-xs font-bold px-3.5 py-2 rounded-xl shadow-xs active:scale-95 transition"
+                className="shrink-0 bg-white text-emerald-700 text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm active:scale-95 transition"
               >
                 Instal
               </button>
@@ -939,7 +937,6 @@ export default function App() {
           {/* ==================== TAB 1: BERANDA ==================== */}
           {activeTab === 'home' && (
             <>
-              {/* Kartu Dompet Horizontal Tanpa Scrollbar Kaku */}
               <section>
                 <div className="flex items-center justify-between mb-2.5 px-0.5">
                   <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
@@ -963,7 +960,7 @@ export default function App() {
                         type="button"
                         key={w.id}
                         onClick={() => openEditWalletSheet(w)}
-                        className="min-w-[148px] text-left bg-white p-3.5 rounded-3xl border border-slate-200/70 shadow-xs hover:shadow-md active:scale-[0.98] transition"
+                        className="min-w-[152px] text-left bg-white p-3.5 rounded-3xl border border-slate-200/70 shadow-sm hover:shadow-md active:scale-[0.98] transition"
                       >
                         <div className="flex items-center justify-between mb-2.5">
                           <div className={`w-8 h-8 rounded-2xl flex items-center justify-center ${theme.bg}`}>
@@ -982,7 +979,6 @@ export default function App() {
                 </div>
               </section>
 
-              {/* Jadwal Gaji, Tagihan & Cicilan Bulan Ini */}
               <section>
                 <div className="flex items-center justify-between mb-2.5 px-0.5">
                   <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
@@ -1020,7 +1016,7 @@ export default function App() {
                       return (
                         <div
                           key={item.id}
-                          className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-xs flex items-center justify-between gap-3"
+                          className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-sm flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <div
@@ -1057,10 +1053,10 @@ export default function App() {
                               type="button"
                               onClick={() => {
                                 setConfirmItem(item);
-                                setConfirmAmount(String(item.amount));
+                                setConfirmAmount(String(Math.round(Number(item.amount || 0))));
                                 setConfirmWalletId(item.default_wallet_id || wallets[0]?.id || '');
                               }}
-                              className={`shrink-0 text-xs font-bold px-4 py-2 rounded-2xl text-white shadow-xs active:scale-95 transition ${
+                              className={`shrink-0 text-xs font-bold px-4 py-2 rounded-2xl text-white shadow-sm active:scale-95 transition ${
                                 isSalary
                                   ? 'bg-emerald-600 hover:bg-emerald-700'
                                   : 'bg-slate-900 hover:bg-slate-800'
@@ -1076,7 +1072,6 @@ export default function App() {
                 )}
               </section>
 
-              {/* Riwayat Transaksi Bulan Ini */}
               <section>
                 <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2.5 px-0.5">
                   Transaksi Bulan Ini
@@ -1087,7 +1082,7 @@ export default function App() {
                     Belum ada catatan transaksi bulan ini.
                   </div>
                 ) : (
-                  <div className="bg-white rounded-3xl border border-slate-200/70 shadow-xs divide-y divide-slate-100 overflow-hidden">
+                  <div className="bg-white rounded-3xl border border-slate-200/70 shadow-sm divide-y divide-slate-100 overflow-hidden">
                     {transactions.map((tx) => {
                       const wFrom = walletMap[tx.wallet_id]?.name || 'Dompet';
                       const wTo = walletMap[tx.target_wallet_id]?.name || '';
@@ -1165,7 +1160,7 @@ export default function App() {
 
           {/* ==================== TAB 2 (TENGAH +): CATAT CEPAT ==================== */}
           {activeTab === 'add' && (
-            <section className="bg-white rounded-3xl border border-slate-200/70 shadow-xs p-5 animate-fade">
+            <section className="bg-white rounded-3xl border border-slate-200/70 shadow-sm p-5 animate-fade">
               <h2 className="text-base font-extrabold text-slate-900 mb-3.5">Catat Transaksi</h2>
 
               <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl mb-5 text-xs font-bold">
@@ -1206,33 +1201,41 @@ export default function App() {
 
               <form onSubmit={handleAddTransaction} className="space-y-4">
                 <div>
-                  <label className="text-xs font-semibold text-slate-500">Nominal (Rp)</label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    placeholder="0"
-                    value={txAmount}
-                    onChange={(e) => setTxAmount(e.target.value)}
-                    className="w-full mt-1.5 px-4 py-3.5 text-2xl font-extrabold rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                  {Number(txAmount) > 0 && (
-                    <p className="text-[11px] font-semibold text-emerald-600 mt-1 px-1">
-                      {formatRupiah(txAmount)}
-                    </p>
-                  )}
-                  {/* Tombol cepat tambah nominal */}
+                  <label className="text-xs font-semibold text-slate-500">Nominal</label>
+                  <div className="relative mt-1.5">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      placeholder="0"
+                      value={formatInputRibuan(txAmount)}
+                      onChange={(e) => setTxAmount(cleanNumericInput(e.target.value))}
+                      className="w-full pl-12 pr-4 py-3.5 text-2xl font-extrabold rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
                   <div className="flex gap-1.5 mt-2 overflow-x-auto no-scrollbar">
                     {[50000, 100000, 250000, 500000].map((val) => (
                       <button
                         type="button"
                         key={val}
-                        onClick={() => setTxAmount(String(Number(txAmount || 0) + val))}
+                        onClick={() => setTxAmount(String(parseInputRibuan(txAmount) + val))}
                         className="shrink-0 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 active:scale-95 transition"
                       >
                         +{val / 1000}rb
                       </button>
                     ))}
+                    {txAmount && (
+                      <button
+                        type="button"
+                        onClick={() => setTxAmount('')}
+                        className="shrink-0 px-3 py-1.5 rounded-xl bg-rose-50 text-[11px] font-bold text-rose-600 active:scale-95 transition"
+                      >
+                        Reset
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1301,7 +1304,7 @@ export default function App() {
                             onClick={() => setTxCategoryId(selected ? '' : c.id)}
                             className={`px-3 py-2 rounded-2xl text-xs font-semibold border transition active:scale-95 ${
                               selected
-                                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                                ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
                                 : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                             }`}
                           >
@@ -1344,7 +1347,7 @@ export default function App() {
           {/* ==================== TAB 3: RUTIN, GAJI & CICILAN ==================== */}
           {activeTab === 'recurring' && (
             <div className="space-y-5 animate-fade">
-              <section className="bg-white rounded-3xl border border-slate-200/70 shadow-xs p-5">
+              <section className="bg-white rounded-3xl border border-slate-200/70 shadow-sm p-5">
                 <h2 className="text-base font-extrabold text-slate-900">
                   Tambah Gaji, Tagihan, atau Cicilan
                 </h2>
@@ -1409,16 +1412,21 @@ export default function App() {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs font-semibold text-slate-500">Nominal / Bln (Rp)</label>
-                      <input
-                        type="number"
-                        required
-                        min="1"
-                        placeholder="1000000"
-                        value={recAmount}
-                        onChange={(e) => setRecAmount(e.target.value)}
-                        className="w-full mt-1.5 px-3.5 py-3 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
-                      />
+                      <label className="text-xs font-semibold text-slate-500">Nominal / Bln</label>
+                      <div className="relative mt-1.5">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                          Rp
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          placeholder="1.000.000"
+                          value={formatInputRibuan(recAmount)}
+                          onChange={(e) => setRecAmount(cleanNumericInput(e.target.value))}
+                          className="w-full pl-9 pr-3 py-3 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
+                        />
+                      </div>
                     </div>
                     <div>
                       <label className="text-xs font-semibold text-slate-500">
@@ -1521,7 +1529,7 @@ export default function App() {
                   return (
                     <div
                       key={item.id}
-                      className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-xs flex items-center justify-between gap-3"
+                      className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-sm flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
                         <span
@@ -1568,7 +1576,7 @@ export default function App() {
           {/* ==================== TAB 4: PROYEKSI 12 BULAN ==================== */}
           {activeTab === 'forecast' && (
             <section className="space-y-3 animate-fade">
-              <div className="bg-white p-5 rounded-3xl border border-slate-200/70 shadow-xs">
+              <div className="bg-white p-5 rounded-3xl border border-slate-200/70 shadow-sm">
                 <h2 className="text-base font-extrabold text-slate-900">Proyeksi 12 Bulan</h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Perkiraan otomatis total gaji, tagihan rutin, dan cicilan sampai lunas.
@@ -1576,31 +1584,37 @@ export default function App() {
 
                 <div className="mt-3.5 pt-3.5 border-t border-slate-100">
                   <label className="text-[11px] font-bold text-slate-600">
-                    Estimasi Belanja Harian Keluarga / Bulan (Rp)
+                    Estimasi Belanja Harian Keluarga / Bulan
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={dailyBudgetEst}
-                    onChange={(e) => {
-                      setDailyBudgetEst(e.target.value);
-                      localStorage.setItem('est_daily_budget', e.target.value);
-                    }}
-                    placeholder="Contoh: 3000000"
-                    className="w-full mt-1.5 px-3.5 py-2.5 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
-                  />
+                  <div className="relative mt-1.5">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatInputRibuan(dailyBudgetEst)}
+                      onChange={(e) => {
+                        const clean = cleanNumericInput(e.target.value);
+                        setDailyBudgetEst(clean);
+                        localStorage.setItem('est_daily_budget', clean || '0');
+                      }}
+                      placeholder="3.000.000"
+                      className="w-full pl-9 pr-3.5 py-2.5 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
+                    />
+                  </div>
                 </div>
               </div>
 
               {forecastList.map((m) => {
-                const estDaily = Number(dailyBudgetEst || 0);
+                const estDaily = parseInputRibuan(dailyBudgetEst);
                 const netAfterDaily = m.estimatedRemaining - estDaily;
                 const isExpanded = expandedMonth === m.periodMonth;
 
                 return (
                   <div
                     key={m.periodMonth}
-                    className="bg-white rounded-3xl border border-slate-200/70 shadow-xs overflow-hidden"
+                    className="bg-white rounded-3xl border border-slate-200/70 shadow-sm overflow-hidden"
                   >
                     <button
                       type="button"
@@ -1689,7 +1703,7 @@ export default function App() {
           {/* ==================== TAB 5: KELUARGA & AKUN ==================== */}
           {activeTab === 'family' && (
             <section className="space-y-4 animate-fade">
-              <div className="bg-white p-5 rounded-3xl border border-slate-200/70 shadow-xs">
+              <div className="bg-white p-5 rounded-3xl border border-slate-200/70 shadow-sm">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                   Buku Keuangan Aktif
                 </p>
@@ -1710,7 +1724,7 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-xs space-y-2">
+              <div className="bg-white p-4 rounded-3xl border border-slate-200/70 shadow-sm space-y-2">
                 <button
                   type="button"
                   onClick={openNewWalletSheet}
@@ -1750,7 +1764,7 @@ export default function App() {
 
         {/* ==================== BOTTOM SHEET: TAMBAH / EDIT DOMPET ==================== */}
         {walletSheetOpen && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 flex items-end justify-center animate-fade">
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 flex items-end justify-center animate-fade">
             <div className="w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
               <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
               <div className="flex items-center justify-between">
@@ -1810,15 +1824,21 @@ export default function App() {
 
                 <div>
                   <label className="text-xs font-semibold text-slate-500">
-                    {editingWallet ? 'Saldo Saat Ini (Rp)' : 'Saldo Awal (Rp)'}
+                    {editingWallet ? 'Saldo Saat Ini' : 'Saldo Awal'}
                   </label>
-                  <input
-                    type="number"
-                    placeholder="0"
-                    value={walletBalanceInput}
-                    onChange={(e) => setWalletBalanceInput(e.target.value)}
-                    className="w-full mt-1.5 px-4 py-3 text-base font-extrabold rounded-2xl bg-slate-50 border border-slate-200"
-                  />
+                  <div className="relative mt-1.5">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={formatInputRibuan(walletBalanceInput, true)}
+                      onChange={(e) => setWalletBalanceInput(cleanNumericInput(e.target.value, true))}
+                      className="w-full pl-11 pr-4 py-3 text-base font-extrabold rounded-2xl bg-slate-50 border border-slate-200"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex gap-2 pt-1">
@@ -1845,7 +1865,7 @@ export default function App() {
 
         {/* ==================== BOTTOM SHEET: KONFIRMASI GAJI / CICILAN ==================== */}
         {confirmItem && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 flex items-end justify-center animate-fade">
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 flex items-end justify-center animate-fade">
             <div className="w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
               <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
               <div className="flex items-center justify-between">
@@ -1873,13 +1893,19 @@ export default function App() {
                   <label className="text-xs font-semibold text-slate-500">
                     Nominal Aktual (bisa ubah jika ada lembur/denda)
                   </label>
-                  <input
-                    type="number"
-                    required
-                    value={confirmAmount}
-                    onChange={(e) => setConfirmAmount(e.target.value)}
-                    className="w-full mt-1.5 px-4 py-3 text-lg font-extrabold rounded-2xl bg-slate-50 border border-slate-200"
-                  />
+                  <div className="relative mt-1.5">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      value={formatInputRibuan(confirmAmount)}
+                      onChange={(e) => setConfirmAmount(cleanNumericInput(e.target.value))}
+                      className="w-full pl-11 pr-4 py-3 text-lg font-extrabold rounded-2xl bg-slate-50 border border-slate-200"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-500">
@@ -1912,7 +1938,7 @@ export default function App() {
 
         {/* ==================== BOTTOM SHEET: UNDANG PASANGAN ==================== */}
         {inviteSheetOpen && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 flex items-end justify-center animate-fade">
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 flex items-end justify-center animate-fade">
             <div className="w-full max-w-md bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
               <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
               <div className="flex items-center justify-between">
@@ -1956,9 +1982,9 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== IN-APP POP-UP DIALOG (ANTI POP-UP ANDROID/WINDOWS) ==================== */}
+        {/* ==================== IN-APP POP-UP DIALOG ==================== */}
         {dialog && (
-          <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-50 flex items-center justify-center p-6 animate-fade">
+          <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-sm z-50 flex items-center justify-center p-6 animate-fade">
             <div className="w-full max-w-xs bg-white rounded-[28px] p-6 text-center shadow-2xl animate-pop">
               <div
                 className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center mb-3 ${
@@ -2026,7 +2052,7 @@ export default function App() {
                   className="flex flex-col items-center -mt-6 group"
                 >
                   <div
-                    className={`w-13 h-13 p-3.5 rounded-full shadow-lg flex items-center justify-center transition active:scale-90 ${
+                    className={`w-14 h-14 rounded-full shadow-lg flex items-center justify-center transition active:scale-90 ${
                       active
                         ? 'bg-emerald-600 text-white shadow-emerald-600/35 ring-4 ring-emerald-100'
                         : 'bg-slate-900 text-white shadow-slate-900/30 ring-4 ring-white'
