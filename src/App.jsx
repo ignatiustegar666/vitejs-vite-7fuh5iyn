@@ -137,7 +137,7 @@ export default function App() {
   const [confirmAmount, setConfirmAmount] = useState('');
   const [confirmWalletId, setConfirmWalletId] = useState('');
 
-  // Form Rutin / Gaji / Cicilan
+  // Form Tambah Rutin / Gaji / Cicilan
   const [recType, setRecType] = useState('installment');
   const [recName, setRecName] = useState('');
   const [recAmount, setRecAmount] = useState('');
@@ -145,6 +145,17 @@ export default function App() {
   const [recStartMonth, setRecStartMonth] = useState(getCurrentMonthInput());
   const [recTenor, setRecTenor] = useState('12');
   const [recWalletId, setRecWalletId] = useState('');
+
+  // Bottom Sheet Edit Rutin / Gaji / Cicilan
+  const [editingRec, setEditingRec] = useState(null);
+  const [editRecType, setEditRecType] = useState('installment');
+  const [editRecName, setEditRecName] = useState('');
+  const [editRecAmount, setEditRecAmount] = useState('');
+  const [editRecDueDay, setEditRecDueDay] = useState('25');
+  const [editRecStartMonth, setEditRecStartMonth] = useState(getCurrentMonthInput());
+  const [editRecTenor, setEditRecTenor] = useState('12');
+  const [editRecWalletId, setEditRecWalletId] = useState('');
+  const [savingEditRec, setSavingEditRec] = useState(false);
 
   // Proyeksi
   const [dailyBudgetEst, setDailyBudgetEst] = useState(() => {
@@ -567,7 +578,57 @@ export default function App() {
     showToast('Jadwal rutin berhasil disimpan!');
   }
 
+  // Buka Bottom Sheet Edit Gaji / Cicilan / Tagihan
+  function openEditRecurringSheet(item) {
+    setEditingRec(item);
+    setEditRecType(item.item_type);
+    setEditRecName(item.name || '');
+    setEditRecAmount(String(Math.round(Number(item.amount || 0))));
+    setEditRecDueDay(String(item.due_day || 1));
+    setEditRecStartMonth((item.start_month || currentPeriodMonth).slice(0, 7));
+    setEditRecTenor(String(item.total_tenor || 12));
+    setEditRecWalletId(item.default_wallet_id || wallets[0]?.id || '');
+  }
+
+  async function handleUpdateRecurring(e) {
+    e.preventDefault();
+    if (!editingRec) return;
+    const amt = parseInputRibuan(editRecAmount);
+    if (!editRecName.trim() || !amt || amt <= 0) {
+      return showToast('Lengkapi nama & nominal', 'error');
+    }
+
+    setSavingEditRec(true);
+    try {
+      const payload = {
+        name: editRecName.trim(),
+        item_type: editRecType,
+        amount: amt,
+        due_day: Math.min(31, Math.max(1, Number(editRecDueDay) || 1)),
+        default_wallet_id: editRecWalletId || wallets[0]?.id || null,
+        start_month: `${editRecStartMonth}-01`,
+        total_tenor: editRecType === 'installment' ? Math.max(1, Number(editRecTenor) || 1) : null,
+      };
+
+      const { error } = await supabase
+        .from('recurring_items')
+        .update(payload)
+        .eq('id', editingRec.id);
+
+      if (error) throw error;
+
+      setEditingRec(null);
+      await loadUserAndData(session.user.id);
+      showToast('Jadwal rutin diperbarui & proyeksi dihitung ulang');
+    } catch (err) {
+      showToast(err.message || 'Gagal memperbarui item rutin', 'error');
+    } finally {
+      setSavingEditRec(false);
+    }
+  }
+
   function requestDeleteRecurring(item) {
+    setEditingRec(null);
     setDialog({
       title: `Hapus "${item.name}"?`,
       message: 'Aturan ini akan dihapus dari jadwal bulanan dan hitungan proyeksi ke depan.',
@@ -609,6 +670,14 @@ export default function App() {
     const endDate = new Date(y, m - 1 + (tenorNum - 1), 1);
     return endDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
   }, [recType, recStartMonth, recTenor]);
+
+  const editPreviewPayoffLabel = useMemo(() => {
+    if (editRecType !== 'installment' || !editRecStartMonth || !editRecTenor) return '';
+    const [y, m] = editRecStartMonth.split('-').map(Number);
+    const tenorNum = Math.max(1, Number(editRecTenor) || 1);
+    const endDate = new Date(y, m - 1 + (tenorNum - 1), 1);
+    return endDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+  }, [editRecType, editRecStartMonth, editRecTenor]);
 
   if (envMissing) {
     return (
@@ -1558,14 +1627,25 @@ export default function App() {
                           </p>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => requestDeleteRecurring(item)}
-                        className="p-2.5 rounded-2xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
-                        aria-label="Hapus item rutin"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditRecurringSheet(item)}
+                          className="p-2.5 rounded-2xl bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900 active:scale-95 transition"
+                          aria-label="Edit item rutin"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => requestDeleteRecurring(item)}
+                          className="p-2.5 rounded-2xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 transition"
+                          aria-label="Hapus item rutin"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1761,6 +1841,192 @@ export default function App() {
             </section>
           )}
         </main>
+
+        {/* ==================== BOTTOM SHEET: EDIT GAJI / CICILAN / TAGIHAN ==================== */}
+        {editingRec && (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 flex items-end justify-center animate-fade">
+            <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
+              <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-slate-900">Edit Jadwal Rutin</h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingRec(null)}
+                  className="p-2 rounded-full bg-slate-100 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setEditRecType('salary')}
+                  className={`py-2.5 rounded-xl transition ${
+                    editRecType === 'salary' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500'
+                  }`}
+                >
+                  Gaji Rutin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditRecType('installment')}
+                  className={`py-2.5 rounded-xl transition ${
+                    editRecType === 'installment' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
+                  }`}
+                >
+                  Cicilan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditRecType('fixed_bill')}
+                  className={`py-2.5 rounded-xl transition ${
+                    editRecType === 'fixed_bill' ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-500'
+                  }`}
+                >
+                  Tagihan
+                </button>
+              </div>
+
+              <form onSubmit={handleUpdateRecurring} className="space-y-3.5">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">
+                    {editRecType === 'salary'
+                      ? 'Nama Perusahaan / Sumber Gaji'
+                      : editRecType === 'installment'
+                      ? 'Nama Cicilan Kredit'
+                      : 'Nama Tagihan Bulanan'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editRecName}
+                    onChange={(e) => setEditRecName(e.target.value)}
+                    className="w-full mt-1.5 px-4 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-500">Nominal / Bln</label>
+                    <div className="relative mt-1.5">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                        Rp
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={formatInputRibuan(editRecAmount)}
+                        onChange={(e) => setEditRecAmount(cleanNumericInput(e.target.value))}
+                        className="w-full pl-9 pr-3 py-3 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-500">
+                      {editRecType === 'salary' ? 'Tgl Cair' : 'Tgl Jatuh Tempo'}
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="31"
+                      value={editRecDueDay}
+                      onChange={(e) => setEditRecDueDay(e.target.value)}
+                      className="w-full mt-1.5 px-3.5 py-3 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-500">
+                      {editRecType === 'installment' ? 'Bulan Cicilan ke-1' : 'Mulai Bulan'}
+                    </label>
+                    <input
+                      type="month"
+                      required
+                      value={editRecStartMonth}
+                      onChange={(e) => setEditRecStartMonth(e.target.value)}
+                      className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                    />
+                  </div>
+
+                  {editRecType === 'installment' ? (
+                    <div>
+                      <label className="text-xs font-semibold text-slate-500">Total Tenor (Bln)</label>
+                      <input
+                        type="number"
+                        required
+                        min="1"
+                        value={editRecTenor}
+                        onChange={(e) => setEditRecTenor(e.target.value)}
+                        className="w-full mt-1.5 px-3.5 py-3 text-xs font-bold rounded-2xl bg-slate-50 border border-slate-200"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="text-xs font-semibold text-slate-500">Dompet Default</label>
+                      <select
+                        value={editRecWalletId}
+                        onChange={(e) => setEditRecWalletId(e.target.value)}
+                        className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                      >
+                        {wallets.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {editRecType === 'installment' && (
+                  <div>
+                    <label className="text-xs font-semibold text-slate-500">Dompet Pembayaran</label>
+                    <select
+                      value={editRecWalletId}
+                      onChange={(e) => setEditRecWalletId(e.target.value)}
+                      className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                    >
+                      {wallets.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {editRecType === 'installment' && editPreviewPayoffLabel && (
+                  <div className="bg-blue-50/90 border border-blue-200/80 rounded-2xl p-3 text-[11px] text-blue-800">
+                    Perubahan tenor <strong>{editRecTenor}x</strong> akan berakhir di bulan:{' '}
+                    <strong>{editPreviewPayoffLabel}</strong>.
+                  </div>
+                )}
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => requestDeleteRecurring(editingRec)}
+                    className="px-4 py-3.5 rounded-2xl bg-rose-50 text-rose-600 text-xs font-bold active:scale-95 transition"
+                    aria-label="Hapus item"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEditRec}
+                    className="flex-1 py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold shadow-md active:scale-[0.98] transition disabled:opacity-50"
+                  >
+                    {savingEditRec ? 'Menyimpan...' : 'Simpan Perubahan'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* ==================== BOTTOM SHEET: TAMBAH / EDIT DOMPET ==================== */}
         {walletSheetOpen && (
