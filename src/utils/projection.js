@@ -19,7 +19,7 @@ export function formatInputRibuan(value, allowNegative = false) {
   return isNegative ? `-${formatted}` : formatted;
 }
 
-// Bersihkan input ketikan menjadi string digit murni untuk disimpan di state
+// Bersihkan input ketikan menjadi string digit murni untuk state
 export function cleanNumericInput(value, allowNegative = false) {
   if (value === null || value === undefined) return '';
   const str = String(value);
@@ -52,6 +52,101 @@ export function formatMonthLabel(periodMonth) {
     month: 'long',
     year: 'numeric',
   });
+}
+
+// Ubah 'YYYY-MM-DD' menjadi 'Hari Ini', 'Kemarin', atau 'Sel, 1 Des 2026'
+export function formatFriendlyDate(dateStr) {
+  if (!dateStr) return '-';
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const target = new Date(y, m - 1, d);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((today - target) / 86400000);
+
+  if (diffDays === 0) return 'Hari Ini';
+  if (diffDays === 1) return 'Kemarin';
+
+  return target.toLocaleDateString('id-ID', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+// Palet warna konsisten untuk grafik donat kategori
+export const CHART_COLORS = [
+  '#0f172a',
+  '#10b981',
+  '#3b82f6',
+  '#f59e0b',
+  '#f43f5e',
+  '#8b5cf6',
+  '#06b6d4',
+  '#ec4899',
+];
+
+// Ekspor daftar transaksi bulan terpilih ke file CSV ramah Microsoft Excel
+export function exportTransactionsToCSV({
+  transactions,
+  walletMap,
+  categoryMap,
+  memberMap,
+  monthLabel,
+  familyName,
+}) {
+  const headers = [
+    'Tanggal',
+    'Jenis',
+    'Kategori',
+    'Dompet',
+    'Dompet Tujuan',
+    'Nominal',
+    'Keterangan',
+    'Dicatat Oleh',
+  ];
+
+  const escapeCell = (val) => {
+    const str = String(val ?? '');
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const typeLabelMap = {
+    income: 'Pemasukan',
+    expense: 'Pengeluaran',
+    transfer: 'Transfer/Pindah',
+  };
+
+  const rows = transactions.map((tx) => [
+    tx.tx_date,
+    typeLabelMap[tx.type] || tx.type,
+    tx.type === 'transfer'
+      ? 'Pindah Saldo'
+      : categoryMap[tx.category_id]?.name || (tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran'),
+    walletMap[tx.wallet_id]?.name || '-',
+    tx.type === 'transfer' ? walletMap[tx.target_wallet_id]?.name || '-' : '-',
+    Math.round(Number(tx.amount || 0)),
+    tx.note || '',
+    memberMap[tx.created_by] || '',
+  ]);
+
+  const csvContent =
+    '\uFEFF' +
+    [headers, ...rows].map((row) => row.map(escapeCell).join(',')).join('\r\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeFile = `${familyName || 'Keuangan'}_${monthLabel}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+  a.href = url;
+  a.download = `Laporan_${safeFile}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 // Hitung status gaji, tagihan tetap, atau cicilan pada bulan tertentu
