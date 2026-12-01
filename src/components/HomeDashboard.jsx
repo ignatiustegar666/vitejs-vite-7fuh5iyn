@@ -20,6 +20,11 @@ import {
     FileSpreadsheet,
     Layers,
     List,
+    Search,
+    TrendingDown,
+    TrendingUp,
+    Target,
+    Coins,
   } from 'lucide-react';
   import { formatRupiah, formatMonthLabel } from '../utils/projection';
   
@@ -38,6 +43,13 @@ import {
     isCurrentRealMonth,
     shiftMonth,
     resetToCurrentMonth,
+    monthSummary,
+    prevMonthSummary,
+    prevMonthLabel,
+    savingsSummary,
+    debtSummary,
+    openGoalsTab,
+    openSearchModal,
     wallets,
     hideBalance,
     openNewWalletSheet,
@@ -73,14 +85,24 @@ import {
     const donutRadius = 56;
     const donutCircumference = 2 * Math.PI * donutRadius;
   
+    // Hitung Perbandingan Pengeluaran vs Bulan Lalu (MoM)
+    const curExp = Number(monthSummary?.expense || 0);
+    const prevExp = Number(prevMonthSummary?.expense || 0);
+    const expDiff = curExp - prevExp;
+    const expPct = prevExp > 0 ? Math.round((Math.abs(expDiff) / prevExp) * 100) : null;
+  
     const renderTxRow = (tx) => {
       const wFrom = walletMap[tx.wallet_id]?.name || 'Dompet';
       const wTo = walletMap[tx.target_wallet_id]?.name || '';
+      const cat = categoryMap[tx.category_id];
       const catName =
         tx.type === 'transfer'
           ? `${wFrom} → ${wTo}`
-          : categoryMap[tx.category_id]?.name ||
-            (tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran');
+          : cat
+          ? `${cat.icon ? `${cat.icon} ` : ''}${cat.name}`
+          : tx.type === 'income'
+          ? 'Pemasukan'
+          : 'Pengeluaran';
       const creator = memberMap[tx.created_by] || '';
   
       return (
@@ -99,7 +121,9 @@ import {
                   : 'bg-blue-50 text-blue-600'
               }`}
             >
-              {tx.type === 'income' ? (
+              {cat?.icon && tx.type !== 'transfer' ? (
+                <span className="text-base leading-none">{cat.icon}</span>
+              ) : tx.type === 'income' ? (
                 <ArrowDownLeft className="w-4 h-4" />
               ) : tx.type === 'expense' ? (
                 <ArrowUpRight className="w-4 h-4" />
@@ -147,40 +171,120 @@ import {
   
     return (
       <>
-        {/* Pemilih Bulan (< Desember 2026 >) */}
-        <div className="bg-white rounded-2xl border border-slate-200/70 shadow-sm px-2.5 py-2 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => shiftMonth(-1)}
-            className="p-2 rounded-xl hover:bg-slate-100 text-slate-600 active:scale-90 transition"
-            aria-label="Bulan sebelumnya"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
+        {/* Pemilih Bulan (< Desember 2026 >) + Badge Perbandingan Bulan Lalu (MoM) */}
+        <div className="space-y-2">
+          <div className="bg-white rounded-2xl border border-slate-200/70 shadow-sm px-2.5 py-2 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => shiftMonth(-1)}
+              className="p-2 rounded-xl hover:bg-slate-100 text-slate-600 active:scale-90 transition"
+              aria-label="Bulan sebelumnya"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
   
-          <div className="flex items-center gap-2">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-xs font-extrabold text-slate-900">
-              {formatMonthLabel(selectedPeriodMonth)}
-            </span>
-            {!isCurrentRealMonth && (
-              <button
-                type="button"
-                onClick={resetToCurrentMonth}
-                className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
-              >
-                Bulan Ini
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-extrabold text-slate-900">
+                {formatMonthLabel(selectedPeriodMonth)}
+              </span>
+              {!isCurrentRealMonth && (
+                <button
+                  type="button"
+                  onClick={resetToCurrentMonth}
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+                >
+                  Bulan Ini
+                </button>
+              )}
+            </div>
+  
+            <button
+              type="button"
+              onClick={() => shiftMonth(1)}
+              className="p-2 rounded-xl hover:bg-slate-100 text-slate-600 active:scale-90 transition"
+              aria-label="Bulan berikutnya"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
   
+          {/* Badge Evaluasi Perbandingan Bulan Lalu (MoM) */}
+          {prevExp > 0 && (
+            <div
+              className={`rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-[11px] font-bold ${
+                expDiff < 0
+                  ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
+                  : expDiff > 0
+                  ? 'bg-amber-50 border-amber-200/80 text-amber-800'
+                  : 'bg-white border-slate-200/70 text-slate-600'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                {expDiff < 0 ? (
+                  <TrendingDown className="w-4 h-4 shrink-0" />
+                ) : (
+                  <TrendingUp className="w-4 h-4 shrink-0" />
+                )}
+                <span className="truncate">
+                  {expDiff < 0
+                    ? `${expPct}% lebih hemat dari ${prevMonthLabel}`
+                    : expDiff > 0
+                    ? `Pengeluaran naik ${expPct}% dari ${prevMonthLabel}`
+                    : `Pengeluaran sama dengan ${prevMonthLabel}`}
+                </span>
+              </div>
+              <span className="shrink-0 font-extrabold">
+                {expDiff === 0
+                  ? 'Rp 0'
+                  : `${expDiff > 0 ? '+' : '-'}${formatRupiah(Math.abs(expDiff))}`}
+              </span>
+            </div>
+          )}
+        </div>
+  
+        {/* Kartu Pintas: Target Tabungan & Utang/Piutang */}
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => shiftMonth(1)}
-            className="p-2 rounded-xl hover:bg-slate-100 text-slate-600 active:scale-90 transition"
-            aria-label="Bulan berikutnya"
+            onClick={openGoalsTab}
+            className="bg-white p-3.5 rounded-3xl border border-slate-200/70 shadow-sm text-left hover:shadow-md active:scale-[0.98] transition"
           >
-            <ChevronRight className="w-4 h-4" />
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="w-8 h-8 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <Target className="w-4 h-4" />
+              </div>
+              <span className="text-[10px] font-bold text-slate-400">
+                {savingsSummary?.count || 0} target
+              </span>
+            </div>
+            <p className="text-[11px] font-semibold text-slate-500">Tabungan</p>
+            <p className="text-xs font-extrabold text-slate-900 mt-0.5 truncate">
+              {hideBalance ? '••••••' : formatRupiah(savingsSummary?.totalSaved || 0)}
+            </p>
+          </button>
+  
+          <button
+            type="button"
+            onClick={openGoalsTab}
+            className="bg-white p-3.5 rounded-3xl border border-slate-200/70 shadow-sm text-left hover:shadow-md active:scale-[0.98] transition"
+          >
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="w-8 h-8 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                <Coins className="w-4 h-4" />
+              </div>
+              <span className="text-[10px] font-bold text-slate-400">
+                {debtSummary?.activeCount || 0} aktif
+              </span>
+            </div>
+            <p className="text-[11px] font-semibold text-slate-500">Utang & Piutang</p>
+            <p className="text-xs font-extrabold text-slate-900 mt-0.5 truncate">
+              {debtSummary?.activeCount > 0
+                ? hideBalance
+                  ? '••••••'
+                  : formatRupiah((debtSummary?.receivable || 0) - (debtSummary?.payable || 0))
+                : 'Bersih'}
+            </p>
           </button>
         </div>
   
@@ -370,7 +474,6 @@ import {
                                     type="button"
                                     onClick={() => handleUnskipRecurring(item.skipRecord)}
                                     className="shrink-0 flex items-center gap-1 text-[11px] font-bold text-slate-500 bg-slate-200/70 hover:bg-slate-200 px-2.5 py-1.5 rounded-2xl active:scale-95 transition"
-                                    title="Klik untuk mengaktifkan kembali"
                                   >
                                     <RotateCcw className="w-3 h-3" />
                                     Dilewati
@@ -495,6 +598,7 @@ import {
                           style={{ backgroundColor: slice.color }}
                         />
                         <span className="text-[11px] font-semibold text-slate-700 truncate">
+                          {slice.icon ? `${slice.icon} ` : ''}
                           {slice.name}
                         </span>
                       </div>
@@ -530,7 +634,10 @@ import {
                 return (
                   <div key={b.id}>
                     <div className="flex items-center justify-between text-[11px] mb-1">
-                      <span className="font-bold text-slate-800">{b.name}</span>
+                      <span className="font-bold text-slate-800">
+                        {b.icon ? `${b.icon} ` : ''}
+                        {b.name}
+                      </span>
                       <span className={`font-extrabold ${textColor}`}>
                         {formatRupiah(b.spent)} / {formatRupiah(b.budget)} ({b.pct}%)
                       </span>
@@ -548,7 +655,7 @@ import {
           )}
         </section>
   
-        {/* Transaksi Bulan Ini (Filter + Grouping Kategori / Tanggal + Export CSV) */}
+        {/* Transaksi Bulan Ini (Cari Lintas Bulan + Excel + Mode Kategori / Tanggal) */}
         <section>
           <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
             <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
@@ -556,6 +663,16 @@ import {
             </h2>
   
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={openSearchModal}
+                className="p-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 active:scale-95 transition"
+                title="Cari transaksi lintas bulan"
+                aria-label="Cari transaksi lintas bulan"
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
+  
               <button
                 type="button"
                 onClick={handleExportCSV}
@@ -647,7 +764,9 @@ import {
                                 : 'bg-blue-50 text-blue-600'
                             }`}
                           >
-                            {group.type === 'income' ? (
+                            {group.icon && group.type !== 'transfer' ? (
+                              <span className="text-base leading-none">{group.icon}</span>
+                            ) : group.type === 'income' ? (
                               <ArrowDownLeft className="w-4 h-4" />
                             ) : group.type === 'expense' ? (
                               <ArrowUpRight className="w-4 h-4" />
