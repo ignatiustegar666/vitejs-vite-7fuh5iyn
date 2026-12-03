@@ -50,6 +50,23 @@ import GoalsDebtsView from './components/GoalsDebtsView';
 import SearchAndCategoryModals from './components/SearchAndCategoryModals';
 import AppModals from './components/AppModals';
 
+const SCHEDULE_GROUP_DEFS = [
+  { key: 'salary', title: 'Gaji & Pemasukan Rutin', doneLabel: 'Masuk' },
+  { key: 'paylater', title: 'Paylater & Pinjol', doneLabel: 'Lunas' },
+  { key: 'credit_card', title: 'Kartu Kredit (CC)', doneLabel: 'Lunas' },
+  { key: 'fixed_bill', title: 'Tagihan Wajib & Rumah Tangga', doneLabel: 'Lunas' },
+  { key: 'family_debt', title: 'Keluarga, Utang & Arisan', doneLabel: 'Lunas' },
+  { key: 'savings_edu', title: 'Tabungan & Pendidikan', doneLabel: 'Lunas' },
+];
+
+function resolveGroupKey(item) {
+  if (item.item_type === 'salary') return 'salary';
+  if (item.checklist_group && SCHEDULE_GROUP_DEFS.some((g) => g.key === item.checklist_group)) {
+    return item.checklist_group;
+  }
+  return item.item_type === 'installment' ? 'paylater' : 'fixed_bill';
+}
+
 function getTodayString() {
   const now = new Date();
   const y = now.getFullYear();
@@ -90,8 +107,10 @@ export default function App() {
   // Data utama
   const [wallets, setWallets] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [spendingTags, setSpendingTags] = useState([]);
   const [recurringItems, setRecurringItems] = useState([]);
   const [recurringSkips, setRecurringSkips] = useState([]);
+  const [recurringPriorities, setRecurringPriorities] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [prevMonthTx, setPrevMonthTx] = useState([]);
   const [savingsGoals, setSavingsGoals] = useState([]);
@@ -117,25 +136,30 @@ export default function App() {
   ).split(' ')[0];
 
   // Navigasi, Dark Mode & UI
-  const [activeTab, setActiveTab] = useState('home'); // home | recurring | add | forecast | family
-  const [planSubTab, setPlanSubTab] = useState('forecast'); // forecast | goals
+  const [activeTab, setActiveTab] = useState('home');
+  const [planSubTab, setPlanSubTab] = useState('forecast');
   const [hideBalance, setHideBalance] = useState(false);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('dark_mode') === 'true');
   const [toast, setToast] = useState({ message: '', type: 'success' });
   const [copiedCode, setCopiedCode] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
 
-  // Modal Pencarian & Kategori Custom
+  // Modal Pencarian, Kategori Custom & Daftar Orang ("Untuk Siapa")
   const [searchOpen, setSearchOpen] = useState(false);
   const [categorySheetOpen, setCategorySheetOpen] = useState(false);
+  const [tagSheetOpen, setTagSheetOpen] = useState(false);
 
   // Grouping & Filter Beranda
   const [openScheduleGroups, setOpenScheduleGroups] = useState({
     salary: true,
-    installment: true,
+    paylater: true,
+    credit_card: true,
     fixed_bill: true,
+    family_debt: true,
+    savings_edu: true,
   });
   const [insightMode, setInsightMode] = useState('chart');
+  const [tagFilter, setTagFilter] = useState('all');
   const [txFilter, setTxFilter] = useState('all');
   const [txViewMode, setTxViewMode] = useState('category');
   const [expandedTxGroup, setExpandedTxGroup] = useState(null);
@@ -167,6 +191,7 @@ export default function App() {
   const [editTxWalletId, setEditTxWalletId] = useState('');
   const [editTxTargetWalletId, setEditTxTargetWalletId] = useState('');
   const [editTxCategoryId, setEditTxCategoryId] = useState('');
+  const [editTxTagId, setEditTxTagId] = useState('');
   const [editTxNote, setEditTxNote] = useState('');
   const [savingEditTx, setSavingEditTx] = useState(false);
 
@@ -194,10 +219,11 @@ export default function App() {
   const [txWalletId, setTxWalletId] = useState('');
   const [txTargetWalletId, setTxTargetWalletId] = useState('');
   const [txCategoryId, setTxCategoryId] = useState('');
+  const [txTagId, setTxTagId] = useState('');
   const [txNote, setTxNote] = useState('');
   const [savingTx, setSavingTx] = useState(false);
 
-  // Konfirmasi Bayar / Terima (khusus bulan terpilih)
+  // Konfirmasi Bayar / Terima Satuan
   const [confirmItem, setConfirmItem] = useState(null);
   const [confirmAmount, setConfirmAmount] = useState('');
   const [confirmDate, setConfirmDate] = useState(getTodayString());
@@ -205,23 +231,27 @@ export default function App() {
   const [confirmNote, setConfirmNote] = useState('');
   const [savingConfirm, setSavingConfirm] = useState(false);
 
-  // Form Tambah & Edit Rutin
-  const [recType, setRecType] = useState('installment');
-  const [recName, setRecName] = useState('');
-  const [recAmount, setRecAmount] = useState('');
-  const [recDueDay, setRecDueDay] = useState('25');
-  const [recStartMonth, setRecStartMonth] = useState(getCurrentMonthInput());
-  const [recTenor, setRecTenor] = useState('12');
-  const [recWalletId, setRecWalletId] = useState('');
+  // Konfirmasi Bayar Sekaligus (Induk Paylater / Pinjol)
+  const [confirmBatchProvider, setConfirmBatchProvider] = useState(null);
+  const [confirmBatchDate, setConfirmBatchDate] = useState(getTodayString());
+  const [confirmBatchWalletId, setConfirmBatchWalletId] = useState('');
+  const [confirmBatchNote, setConfirmBatchNote] = useState('');
+  const [savingConfirmBatch, setSavingConfirmBatch] = useState(false);
 
+  // Form Edit Rutin
   const [editingRec, setEditingRec] = useState(null);
+  const [editRecGroup, setEditRecGroup] = useState('paylater');
   const [editRecType, setEditRecType] = useState('installment');
+  const [editRecProvider, setEditRecProvider] = useState('');
   const [editRecName, setEditRecName] = useState('');
   const [editRecAmount, setEditRecAmount] = useState('');
-  const [editRecDueDay, setEditRecDueDay] = useState('25');
+  const [editRecDueDay, setEditRecDueDay] = useState('5');
   const [editRecStartMonth, setEditRecStartMonth] = useState(getCurrentMonthInput());
-  const [editRecTenor, setEditRecTenor] = useState('12');
+  const [editRecTenor, setEditRecTenor] = useState('6');
   const [editRecWalletId, setEditRecWalletId] = useState('');
+  const [editRecCategoryId, setEditRecCategoryId] = useState('');
+  const [editRecTagId, setEditRecTagId] = useState('');
+  const [editRecSourceNote, setEditRecSourceNote] = useState('');
   const [savingEditRec, setSavingEditRec] = useState(false);
 
   // Proyeksi
@@ -237,7 +267,6 @@ export default function App() {
     setTimeout(() => setToast({ message: '', type: 'success' }), 2800);
   };
 
-  // Sinkronkan class 'dark' ke <html> dan warna status bar HP
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
     localStorage.setItem('dark_mode', String(darkMode));
@@ -346,7 +375,6 @@ export default function App() {
         lastDay
       ).padStart(2, '0')}`;
 
-      // Rentang bulan sebelumnya untuk perbandingan MoM
       const prevDate = new Date(targetYear, targetMonthIdx - 1, 1);
       const prevStart = toPeriodMonth(prevDate.getFullYear(), prevDate.getMonth());
       const prevLastDay = new Date(prevDate.getFullYear(), prevDate.getMonth() + 1, 0).getDate();
@@ -360,8 +388,10 @@ export default function App() {
         memRpcRes,
         walRes,
         catRes,
+        tagRes,
         recRes,
         skipRes,
+        prioRes,
         txRes,
         prevTxRes,
         goalRes,
@@ -372,8 +402,14 @@ export default function App() {
         supabase.rpc('get_family_members'),
         supabase.from('wallets').select('*').order('created_at', { ascending: true }),
         supabase.from('categories').select('*').order('name', { ascending: true }),
+        supabase
+          .from('spending_tags')
+          .select('*')
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: true }),
         supabase.from('recurring_items').select('*').order('due_day', { ascending: true }),
         supabase.from('recurring_skips').select('*').eq('period_month', monthStart),
+        supabase.from('recurring_priorities').select('*').eq('period_month', monthStart),
         supabase
           .from('transactions')
           .select('*')
@@ -404,10 +440,13 @@ export default function App() {
       }
 
       const wList = walRes.data || [];
+      const tList = tagRes.error ? [] : tagRes.data || [];
       setWallets(wList);
       setCategories(catRes.data || []);
+      setSpendingTags(tList);
       setRecurringItems(recRes.data || []);
       setRecurringSkips(skipRes.error ? [] : skipRes.data || []);
+      setRecurringPriorities(prioRes.error ? [] : prioRes.data || []);
       setTransactions(txRes.data || []);
       setPrevMonthTx(prevTxRes.error ? [] : prevTxRes.data || []);
       setSavingsGoals(goalRes.error ? [] : goalRes.data || []);
@@ -416,10 +455,13 @@ export default function App() {
 
       if (wList.length > 0) {
         setTxWalletId((prev) => prev || wList[0].id);
-        setRecWalletId((prev) => prev || wList[0].id);
         if (wList.length > 1) {
           setTxTargetWalletId((prev) => prev || wList[1].id);
         }
+      }
+      if (tList.length > 0) {
+        const famTag = tList.find((t) => t.name.toLowerCase() === 'keluarga') || tList[0];
+        setTxTagId((prev) => prev || famTag.id);
       }
     } finally {
       setLoadingData(false);
@@ -436,9 +478,21 @@ export default function App() {
     () => Object.fromEntries(categories.map((c) => [c.id, c])),
     [categories]
   );
+  const tagMap = useMemo(
+    () => Object.fromEntries(spendingTags.map((t) => [t.id, t])),
+    [spendingTags]
+  );
   const memberMap = useMemo(
     () => Object.fromEntries(members.map((m) => [m.id, m.display_name])),
     [members]
+  );
+
+  const defaultTagId = useMemo(
+    () =>
+      spendingTags.find((t) => t.name.toLowerCase() === 'keluarga')?.id ||
+      spendingTags[0]?.id ||
+      '',
+    [spendingTags]
   );
 
   const totalBalance = useMemo(
@@ -466,6 +520,15 @@ export default function App() {
     return { income, expense };
   }, [prevMonthTx]);
 
+  const spendingByTag = useMemo(() => {
+    const map = {};
+    for (const tx of transactions) {
+      if (tx.type !== 'expense' || !tx.tag_id) continue;
+      map[tx.tag_id] = (map[tx.tag_id] || 0) + Number(tx.amount || 0);
+    }
+    return map;
+  }, [transactions]);
+
   const savingsSummary = useMemo(() => {
     const totalSaved = savingsGoals.reduce((sum, g) => sum + Number(g.current_amount || 0), 0);
     return { count: savingsGoals.length, totalSaved };
@@ -492,6 +555,7 @@ export default function App() {
         .map((t) => t.recurring_item_id)
     );
     const skipMap = Object.fromEntries(recurringSkips.map((s) => [s.recurring_item_id, s]));
+    const prioMap = Object.fromEntries(recurringPriorities.map((p) => [p.recurring_item_id, p]));
 
     return recurringItems
       .map((item) => {
@@ -500,6 +564,8 @@ export default function App() {
         const isDone = paidIds.has(item.id);
         const skipRecord = skipMap[item.id] || null;
         const isSkipped = !isDone && Boolean(skipRecord);
+        const priorityRecord = prioMap[item.id] || null;
+        const isSoon = !isDone && !isSkipped && Boolean(priorityRecord);
         const isOverdue =
           !isDone &&
           !isSkipped &&
@@ -507,34 +573,82 @@ export default function App() {
           isCurrentRealMonth &&
           realDay > Number(item.due_day || 31);
 
-        return { ...item, status, isDone, isSkipped, skipRecord, isOverdue };
+        return {
+          ...item,
+          groupKey: resolveGroupKey(item),
+          status,
+          isDone,
+          isSkipped,
+          skipRecord,
+          isSoon,
+          priorityRecord,
+          isOverdue,
+        };
       })
       .filter(Boolean);
-  }, [recurringItems, transactions, recurringSkips, selectedPeriodMonth, isCurrentRealMonth, realDay]);
+  }, [
+    recurringItems,
+    transactions,
+    recurringSkips,
+    recurringPriorities,
+    selectedPeriodMonth,
+    isCurrentRealMonth,
+    realDay,
+  ]);
 
   const groupedSchedule = useMemo(() => {
-    const defs = [
-      { key: 'salary', title: 'Pemasukan Rutin', doneLabel: 'Masuk', accent: 'emerald' },
-      { key: 'installment', title: 'Cicilan (Tenor)', doneLabel: 'Lunas', accent: 'rose' },
-      { key: 'fixed_bill', title: 'Tagihan Tetap', doneLabel: 'Lunas', accent: 'amber' },
-    ];
+    const sortItems = (arr) =>
+      [...arr].sort((a, b) => {
+        const aSettled = a.isDone || a.isSkipped ? 1 : 0;
+        const bSettled = b.isDone || b.isSkipped ? 1 : 0;
+        if (aSettled !== bSettled) return aSettled - bSettled;
+        const aSoon = a.isSoon ? 1 : 0;
+        const bSoon = b.isSoon ? 1 : 0;
+        if (aSoon !== bSoon) return bSoon - aSoon;
+        return Number(a.due_day || 1) - Number(b.due_day || 1);
+      });
 
-    return defs.map((def) => {
-      const items = selectedMonthSchedule
-        .filter((i) => i.item_type === def.key)
-        .sort((a, b) => {
-          const aSettled = a.isDone || a.isSkipped ? 1 : 0;
-          const bSettled = b.isDone || b.isSkipped ? 1 : 0;
-          if (aSettled !== bSettled) return aSettled - bSettled;
-          return Number(a.due_day || 1) - Number(b.due_day || 1);
-        });
-
+    return SCHEDULE_GROUP_DEFS.map((def) => {
+      const items = sortItems(selectedMonthSchedule.filter((i) => i.groupKey === def.key));
       const settledCount = items.filter((i) => i.isDone || i.isSkipped).length;
       const unpaidAmount = items
         .filter((i) => !i.isDone && !i.isSkipped)
         .reduce((sum, i) => sum + Number(i.amount || 0), 0);
 
-      return { ...def, items, settledCount, unpaidAmount };
+      let providers = null;
+      if (def.key === 'paylater' && items.length > 0) {
+        const pMap = {};
+        for (const it of items) {
+          const pName = it.provider_name?.trim() || 'Lainnya';
+          if (!pMap[pName]) pMap[pName] = { provider: pName, items: [] };
+          pMap[pName].items.push(it);
+        }
+
+        providers = Object.values(pMap)
+          .map((p) => {
+            const sortedSub = sortItems(p.items);
+            const unpaidItems = sortedSub.filter((i) => !i.isDone && !i.isSkipped);
+            const pSettled = sortedSub.length - unpaidItems.length;
+            return {
+              provider: p.provider,
+              items: sortedSub,
+              unpaidItems,
+              settledCount: pSettled,
+              allSettled: unpaidItems.length === 0,
+              hasSoon: unpaidItems.some((i) => i.isSoon),
+              totalAmount: sortedSub.reduce((s, i) => s + Number(i.amount || 0), 0),
+              unpaidAmount: unpaidItems.reduce((s, i) => s + Number(i.amount || 0), 0),
+            };
+          })
+          .sort((a, b) => {
+            if (a.allSettled !== b.allSettled) return a.allSettled ? 1 : -1;
+            if (a.hasSoon !== b.hasSoon) return a.hasSoon ? -1 : 1;
+            if (b.unpaidAmount !== a.unpaidAmount) return b.unpaidAmount - a.unpaidAmount;
+            return b.totalAmount - a.totalAmount;
+          });
+      }
+
+      return { ...def, items, settledCount, unpaidAmount, providers };
     });
   }, [selectedMonthSchedule]);
 
@@ -617,9 +731,12 @@ export default function App() {
   }, [expenseCategories, expenseByCategory]);
 
   const filteredTransactions = useMemo(() => {
-    if (txFilter === 'all') return transactions;
-    return transactions.filter((t) => t.type === txFilter);
-  }, [transactions, txFilter]);
+    return transactions.filter((t) => {
+      if (txFilter !== 'all' && t.type !== txFilter) return false;
+      if (tagFilter !== 'all' && t.tag_id !== tagFilter) return false;
+      return true;
+    });
+  }, [transactions, txFilter, tagFilter]);
 
   const groupedTxByCategory = useMemo(() => {
     const groups = {};
@@ -640,7 +757,7 @@ export default function App() {
           icon: tx.type === 'transfer' ? '' : cat?.icon || '',
           name:
             tx.type === 'transfer'
-              ? 'Tarik Tunai / Pindah Saldo'
+              ? 'Pindah Saldo'
               : cat?.name || (tx.type === 'income' ? 'Pemasukan Lainnya' : 'Pengeluaran Lainnya'),
           budget: tx.type === 'expense' ? Number(cat?.monthly_budget || 0) : 0,
           total: 0,
@@ -677,14 +794,6 @@ export default function App() {
     () => buildMonthlyForecast(recurringItems, realYear, realMonthIndex, 12),
     [recurringItems, realYear, realMonthIndex]
   );
-
-  const previewPayoffLabel = useMemo(() => {
-    if (recType !== 'installment' || !recStartMonth || !recTenor) return '';
-    const [y, m] = recStartMonth.split('-').map(Number);
-    const tenorNum = Math.max(1, Number(recTenor) || 1);
-    const endDate = new Date(y, m - 1 + (tenorNum - 1), 1);
-    return endDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
-  }, [recType, recStartMonth, recTenor]);
 
   const editPreviewPayoffLabel = useMemo(() => {
     if (editRecType !== 'installment' || !editRecStartMonth || !editRecTenor) return '';
@@ -1000,26 +1109,39 @@ export default function App() {
     });
   }
 
-  async function handleAddTransaction(e) {
+  async function handleAddTransaction(e, opts = {}) {
     e.preventDefault();
     const amountNum = parseInputRibuan(txAmount);
     if (!amountNum || amountNum <= 0) return showToast('Masukkan nominal yang valid', 'error');
     if (!txWalletId) return showToast('Pilih dompet terlebih dahulu', 'error');
-    if (txType === 'transfer' && (!txTargetWalletId || txWalletId === txTargetWalletId)) {
+
+    const finalType = opts.isCashWithdrawal ? 'expense' : txType;
+    if (finalType === 'transfer' && (!txTargetWalletId || txWalletId === txTargetWalletId)) {
       return showToast('Dompet asal dan tujuan harus berbeda', 'error');
     }
+
+    const finalCategoryId = opts.isCashWithdrawal
+      ? opts.cashCategoryId || txCategoryId || null
+      : finalType === 'transfer'
+      ? null
+      : txCategoryId || null;
+
+    const finalNote = opts.isCashWithdrawal
+      ? txNote.trim() || 'Ambil Uang Cash'
+      : txNote.trim() || null;
 
     setSavingTx(true);
     try {
       const { error } = await supabase.from('transactions').insert({
         family_id: profile.family_id,
         tx_date: txDate,
-        type: txType,
+        type: finalType,
         amount: amountNum,
         wallet_id: txWalletId,
-        target_wallet_id: txType === 'transfer' ? txTargetWalletId : null,
-        category_id: txType === 'transfer' ? null : txCategoryId || null,
-        note: txNote.trim() || null,
+        target_wallet_id: finalType === 'transfer' ? txTargetWalletId : null,
+        category_id: finalCategoryId,
+        tag_id: finalType === 'transfer' ? null : txTagId || defaultTagId || null,
+        note: finalNote,
         created_by: profile.id,
       });
       if (error) throw error;
@@ -1028,7 +1150,11 @@ export default function App() {
       setTxNote('');
       setTxCategoryId('');
       await refreshData();
-      showToast('Transaksi tersimpan & saldo terupdate');
+      showToast(
+        opts.isCashWithdrawal
+          ? 'Ambil Uang Cash dicatat & saldo terupdate'
+          : 'Transaksi tersimpan & saldo terupdate'
+      );
       setActiveTab('home');
     } catch (err) {
       showToast(err.message || 'Gagal menyimpan transaksi', 'error');
@@ -1047,6 +1173,7 @@ export default function App() {
       tx.target_wallet_id || wallets.find((w) => w.id !== tx.wallet_id)?.id || wallets[0]?.id || ''
     );
     setEditTxCategoryId(tx.category_id || '');
+    setEditTxTagId(tx.tag_id || '');
     setEditTxNote(tx.note || '');
   }
 
@@ -1074,6 +1201,7 @@ export default function App() {
           wallet_id: editTxWalletId,
           target_wallet_id: editTxType === 'transfer' ? editTxTargetWalletId : null,
           category_id: editTxType === 'transfer' ? null : editTxCategoryId || null,
+          tag_id: editTxType === 'transfer' ? null : editTxTagId || null,
           note: editTxNote.trim() || null,
         })
         .eq('id', editingTx.id);
@@ -1106,9 +1234,32 @@ export default function App() {
     });
   }
 
+  async function handleToggleSoon(item) {
+    if (!item || !profile) return;
+    if (item.isSoon && item.priorityRecord) {
+      const { error } = await supabase
+        .from('recurring_priorities')
+        .delete()
+        .eq('id', item.priorityRecord.id);
+      if (error) return showToast('Gagal menghapus tanda Segera', 'error');
+      await refreshData();
+      showToast(`Tanda Segera pada "${item.name}" dilepas`);
+    } else {
+      const { error } = await supabase.from('recurring_priorities').insert({
+        family_id: profile.family_id,
+        recurring_item_id: item.id,
+        period_month: selectedPeriodMonth,
+      });
+      if (error) return showToast('Gagal menandai Segera', 'error');
+      await refreshData();
+      showToast(`"${item.name}" ditandai 🔜 Segera`);
+    }
+  }
+
   function openConfirmRecurringSheet(item) {
+    const rounded = Math.round(Number(item.amount || 0));
     setConfirmItem(item);
-    setConfirmAmount(String(Math.round(Number(item.amount || 0))));
+    setConfirmAmount(rounded > 0 ? String(rounded) : '');
     setConfirmDate(getDefaultDateForPeriod(selectedYear, selectedMonthIndex, item.due_day));
     setConfirmWalletId(item.default_wallet_id || wallets[0]?.id || '');
     setConfirmNote('');
@@ -1118,19 +1269,22 @@ export default function App() {
     e.preventDefault();
     if (!confirmItem) return;
     const amt = parseInputRibuan(confirmAmount);
-    if (!amt || amt <= 0) return showToast('Nominal tidak valid', 'error');
+    if (!amt || amt <= 0) return showToast('Masukkan nominal yang valid', 'error');
 
     const isSalary = confirmItem.item_type === 'salary';
     const autoCategory = categories.find((c) =>
       isSalary
         ? c.name.toLowerCase().includes('gaji')
-        : confirmItem.item_type === 'installment'
-        ? c.name.toLowerCase().includes('cicilan')
+        : confirmItem.groupKey === 'paylater'
+        ? c.name.toLowerCase().includes('paylater')
+        : confirmItem.groupKey === 'credit_card'
+        ? c.name.toLowerCase().includes('kartu kredit')
         : c.name.toLowerCase().includes('tagihan')
     );
 
-    const baseNote = `${confirmItem.name} — ${confirmItem.status.label}`;
-    const finalNote = confirmNote.trim() ? `${baseNote} (${confirmNote.trim()})` : baseNote;
+    const prefix = confirmItem.provider_name ? `${confirmItem.provider_name} — ` : '';
+    const baseNote = `${prefix}${confirmItem.name} (${confirmItem.status.label})`;
+    const finalNote = confirmNote.trim() ? `${baseNote} • ${confirmNote.trim()}` : baseNote;
 
     setSavingConfirm(true);
     try {
@@ -1141,24 +1295,96 @@ export default function App() {
         amount: amt,
         wallet_id: confirmWalletId || wallets[0]?.id,
         category_id: confirmItem.category_id || autoCategory?.id || null,
+        tag_id: confirmItem.tag_id || defaultTagId || null,
         recurring_item_id: confirmItem.id,
         period_month: selectedPeriodMonth,
         note: finalNote,
         created_by: profile.id,
       });
-
       if (error) throw error;
+
+      // Hapus tanda 🔜 Segera otomatis saat sudah dibayar
+      if (confirmItem.priorityRecord) {
+        await supabase
+          .from('recurring_priorities')
+          .delete()
+          .eq('id', confirmItem.priorityRecord.id);
+      }
+
       setConfirmItem(null);
       await refreshData();
-      showToast(
-        isSalary
-          ? 'Gaji bulan ini dicatat (aturan rutin tetap aman)'
-          : 'Pembayaran bulan ini dicatat!'
-      );
+      showToast(isSalary ? 'Gaji bulan ini dicatat!' : '✅ Pembayaran berhasil dicatat!');
     } catch (err) {
       showToast(err.message || 'Gagal mencatat pembayaran', 'error');
     } finally {
       setSavingConfirm(false);
+    }
+  }
+
+  function openConfirmBatchProviderSheet(prov) {
+    const firstItem = prov.unpaidItems[0];
+    setConfirmBatchProvider(prov);
+    setConfirmBatchDate(
+      getDefaultDateForPeriod(selectedYear, selectedMonthIndex, firstItem?.due_day || 5)
+    );
+    setConfirmBatchWalletId(firstItem?.default_wallet_id || wallets[0]?.id || '');
+    setConfirmBatchNote('');
+  }
+
+  async function handleConfirmBatchProvider(e) {
+    e.preventDefault();
+    if (!confirmBatchProvider || confirmBatchProvider.unpaidItems.length === 0) return;
+
+    const chosenWallet = confirmBatchWalletId || wallets[0]?.id;
+    if (!chosenWallet) return showToast('Pilih dompet pembayaran terlebih dahulu', 'error');
+
+    const fallbackCat = categories.find((c) => c.name.toLowerCase().includes('paylater'));
+    const extraNote = confirmBatchNote.trim();
+
+    const rows = confirmBatchProvider.unpaidItems
+      .filter((it) => Number(it.amount || 0) > 0)
+      .map((it) => {
+        const base = `${confirmBatchProvider.provider} — ${it.name} (${it.status.label})`;
+        return {
+          family_id: profile.family_id,
+          tx_date: confirmBatchDate || getTodayString(),
+          type: 'expense',
+          amount: Number(it.amount),
+          wallet_id: chosenWallet,
+          category_id: it.category_id || fallbackCat?.id || null,
+          tag_id: it.tag_id || defaultTagId || null,
+          recurring_item_id: it.id,
+          period_month: selectedPeriodMonth,
+          note: extraNote ? `${base} • ${extraNote}` : base,
+          created_by: profile.id,
+        };
+      });
+
+    if (rows.length === 0) {
+      return showToast('Nominal sub-cicilan masih Rp 0, bayar satuan untuk mengisi nominal', 'error');
+    }
+
+    setSavingConfirmBatch(true);
+    try {
+      const { error } = await supabase.from('transactions').insert(rows);
+      if (error) throw error;
+
+      const prioIds = confirmBatchProvider.unpaidItems
+        .filter((it) => it.priorityRecord)
+        .map((it) => it.priorityRecord.id);
+      if (prioIds.length > 0) {
+        await supabase.from('recurring_priorities').delete().in('id', prioIds);
+      }
+
+      setConfirmBatchProvider(null);
+      await refreshData();
+      showToast(
+        `✅ ${confirmBatchProvider.provider} (${rows.length} rincian) lunas dicatat!`
+      );
+    } catch (err) {
+      showToast(err.message || 'Gagal mencatat pelunasan sekaligus', 'error');
+    } finally {
+      setSavingConfirmBatch(false);
     }
   }
 
@@ -1172,6 +1398,9 @@ export default function App() {
         period_month: selectedPeriodMonth,
       });
       if (error) throw error;
+      if (item.priorityRecord) {
+        await supabase.from('recurring_priorities').delete().eq('id', item.priorityRecord.id);
+      }
       setConfirmItem(null);
       await refreshData();
       showToast(`"${item.name}" dilewati khusus ${formatMonthLabel(selectedPeriodMonth)}`);
@@ -1190,61 +1419,48 @@ export default function App() {
     showToast('Jadwal bulan ini diaktifkan kembali');
   }
 
-  async function handleAddRecurring(e) {
-    e.preventDefault();
-    const amt = parseInputRibuan(recAmount);
-    if (!recName.trim() || !amt || amt <= 0) return showToast('Lengkapi nama & nominal', 'error');
-
-    const payload = {
-      family_id: profile.family_id,
-      name: recName.trim(),
-      item_type: recType,
-      amount: amt,
-      due_day: Math.min(31, Math.max(1, Number(recDueDay) || 1)),
-      default_wallet_id: recWalletId || wallets[0]?.id || null,
-      start_month: `${recStartMonth}-01`,
-      total_tenor: recType === 'installment' ? Math.max(1, Number(recTenor) || 1) : null,
-      is_active: true,
-    };
-
-    const { error } = await supabase.from('recurring_items').insert(payload);
-    if (error) return showToast('Gagal menyimpan aturan rutin', 'error');
-
-    setRecName('');
-    setRecAmount('');
-    await refreshData();
-    showToast('Jadwal rutin berhasil disimpan!');
-  }
-
   function openEditRecurringSheet(item) {
+    const gKey = resolveGroupKey(item);
+    const rounded = Math.round(Number(item.amount || 0));
     setEditingRec(item);
+    setEditRecGroup(gKey);
     setEditRecType(item.item_type);
+    setEditRecProvider(item.provider_name || '');
     setEditRecName(item.name || '');
-    setEditRecAmount(String(Math.round(Number(item.amount || 0))));
-    setEditRecDueDay(String(item.due_day || 1));
+    setEditRecAmount(rounded > 0 ? String(rounded) : '');
+    setEditRecDueDay(String(item.due_day || 5));
     setEditRecStartMonth((item.start_month || selectedPeriodMonth).slice(0, 7));
-    setEditRecTenor(String(item.total_tenor || 12));
+    setEditRecTenor(String(item.total_tenor || 6));
     setEditRecWalletId(item.default_wallet_id || wallets[0]?.id || '');
+    setEditRecCategoryId(item.category_id || '');
+    setEditRecTagId(item.tag_id || defaultTagId || '');
+    setEditRecSourceNote(item.source_note || '');
   }
 
   async function handleUpdateRecurring(e) {
     e.preventDefault();
     if (!editingRec) return;
+    if (!editRecName.trim()) return showToast('Nama item tidak boleh kosong', 'error');
+
     const amt = parseInputRibuan(editRecAmount);
-    if (!editRecName.trim() || !amt || amt <= 0) {
-      return showToast('Lengkapi nama & nominal', 'error');
-    }
+    const finalType = editRecGroup === 'salary' ? 'salary' : editRecType;
 
     setSavingEditRec(true);
     try {
       const payload = {
         name: editRecName.trim(),
-        item_type: editRecType,
+        item_type: finalType,
+        checklist_group: editRecGroup,
+        provider_name:
+          editRecGroup === 'paylater' && editRecProvider.trim() ? editRecProvider.trim() : null,
         amount: amt,
         due_day: Math.min(31, Math.max(1, Number(editRecDueDay) || 1)),
         default_wallet_id: editRecWalletId || wallets[0]?.id || null,
+        category_id: editRecCategoryId || null,
+        tag_id: editRecTagId || null,
+        source_note: editRecSourceNote.trim() || null,
         start_month: `${editRecStartMonth}-01`,
-        total_tenor: editRecType === 'installment' ? Math.max(1, Number(editRecTenor) || 1) : null,
+        total_tenor: finalType === 'installment' ? Math.max(1, Number(editRecTenor) || 1) : null,
       };
 
       const { error } = await supabase
@@ -1267,7 +1483,7 @@ export default function App() {
     setEditingRec(null);
     setDialog({
       title: `Hapus "${item.name}"?`,
-      message: 'Aturan ini akan dihapus dari jadwal bulanan dan hitungan proyeksi ke depan.',
+      message: 'Aturan ini akan dihapus dari checklist bulanan dan proyeksi ke depan.',
       confirmText: 'Ya, Hapus',
       tone: 'danger',
       onConfirm: async () => {
@@ -1392,7 +1608,7 @@ export default function App() {
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Contoh: ayah / bunda"
+                placeholder="Contoh: daddy / mommy"
                 className="w-full mt-1.5 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -1471,7 +1687,7 @@ export default function App() {
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Contoh: Suami / Istri"
+                placeholder="Contoh: Daddy / Mommy"
                 className="w-full mt-1.5 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-sm"
               />
             </div>
@@ -1544,7 +1760,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Header Saldo + Aksi Cepat (Cari, Dark Mode, Undang) + Dana Aman */}
+        {/* Header Saldo + Aksi Cepat + Dana Aman */}
         <header className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-[#131d36] to-[#0f2928] text-white px-5 pt-5 pb-6 rounded-b-[32px] shadow-lg shadow-slate-900/15">
           <div className="absolute -top-12 -right-10 w-40 h-40 rounded-full bg-emerald-400/15 blur-2xl pointer-events-none" />
           <div className="absolute -bottom-16 -left-10 w-40 h-40 rounded-full bg-blue-500/15 blur-2xl pointer-events-none" />
@@ -1723,8 +1939,16 @@ export default function App() {
               openScheduleGroups={openScheduleGroups}
               setOpenScheduleGroups={setOpenScheduleGroups}
               openConfirmRecurringSheet={openConfirmRecurringSheet}
+              openConfirmBatchProviderSheet={openConfirmBatchProviderSheet}
+              handleToggleSoon={handleToggleSoon}
               handleUnskipRecurring={handleUnskipRecurring}
               setActiveTab={setActiveTab}
+              spendingTags={spendingTags}
+              tagMap={tagMap}
+              spendingByTag={spendingByTag}
+              tagFilter={tagFilter}
+              setTagFilter={setTagFilter}
+              openTagManagerSheet={() => setTagSheetOpen(true)}
               insightMode={insightMode}
               setInsightMode={setInsightMode}
               openBudgetSheet={openBudgetSheet}
@@ -1748,15 +1972,15 @@ export default function App() {
             />
           )}
 
-          {/* TAB 2 (TENGAH +): CATAT CEPAT & PINTASAN 1-KLIK */}
+          {/* TAB 2 (TENGAH +): CATAT CEPAT, AMBIL CASH & PINTASAN 1-KLIK */}
           {activeTab === 'add' && (
             <AddTransactionTab
               profile={profile}
               wallets={wallets}
               categories={categories}
               quickPresets={quickPresets}
-              walletMap={walletMap}
-              categoryMap={categoryMap}
+              spendingTags={spendingTags}
+              tagMap={tagMap}
               txType={txType}
               setTxType={setTxType}
               txAmount={txAmount}
@@ -1769,41 +1993,34 @@ export default function App() {
               setTxTargetWalletId={setTxTargetWalletId}
               txCategoryId={txCategoryId}
               setTxCategoryId={setTxCategoryId}
+              txTagId={txTagId}
+              setTxTagId={setTxTagId}
               txNote={txNote}
               setTxNote={setTxNote}
               savingTx={savingTx}
               handleAddTransaction={handleAddTransaction}
               openCategorySheet={() => setCategorySheetOpen(true)}
+              openTagManagerSheet={() => setTagSheetOpen(true)}
               onRefresh={refreshData}
               showToast={showToast}
               setDialog={setDialog}
             />
           )}
 
-          {/* TAB 3: RUTIN, GAJI & CICILAN (TERGROUP) */}
+          {/* TAB 3: RUTIN, PAYLATER/PINJOL, CC & TAGIHAN (6 GRUP) */}
           {activeTab === 'recurring' && (
             <RecurringTab
+              profile={profile}
               recurringItems={recurringItems}
               wallets={wallets}
               walletMap={walletMap}
+              categories={categories}
+              spendingTags={spendingTags}
+              tagMap={tagMap}
               realYear={realYear}
               realMonthIndex={realMonthIndex}
-              recType={recType}
-              setRecType={setRecType}
-              recName={recName}
-              setRecName={setRecName}
-              recAmount={recAmount}
-              setRecAmount={setRecAmount}
-              recDueDay={recDueDay}
-              setRecDueDay={setRecDueDay}
-              recStartMonth={recStartMonth}
-              setRecStartMonth={setRecStartMonth}
-              recTenor={recTenor}
-              setRecTenor={setRecTenor}
-              recWalletId={recWalletId}
-              setRecWalletId={setRecWalletId}
-              previewPayoffLabel={previewPayoffLabel}
-              handleAddRecurring={handleAddRecurring}
+              onRefresh={refreshData}
+              showToast={showToast}
               openEditRecurringSheet={openEditRecurringSheet}
               requestDeleteRecurring={requestDeleteRecurring}
             />
@@ -1812,7 +2029,6 @@ export default function App() {
           {/* TAB 4: RENCANA (PROYEKSI 12 BULAN + TABUNGAN & UTANG/PIUTANG) */}
           {activeTab === 'forecast' && (
             <div className="space-y-4 animate-fade">
-              {/* Switcher Proyeksi vs Tabungan & Utang */}
               <div className="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/70 shadow-sm text-xs font-bold">
                 <button
                   type="button"
@@ -1953,7 +2169,10 @@ export default function App() {
                                   className="flex items-center justify-between text-[11px] py-1.5"
                                 >
                                   <div className="min-w-0 pr-2">
-                                    <span className="font-bold text-slate-800">{it.name}</span>
+                                    <span className="font-bold text-slate-800">
+                                      {it.provider_name ? `${it.provider_name} — ` : ''}
+                                      {it.name}
+                                    </span>
                                     <span className="text-slate-500 ml-1.5">
                                       ({it.status.label})
                                     </span>
@@ -2105,6 +2324,17 @@ export default function App() {
 
                 <button
                   type="button"
+                  onClick={() => setTagSheetOpen(true)}
+                  className="w-full p-3 rounded-2xl hover:bg-slate-50 flex items-center justify-between text-xs font-bold text-slate-700 transition"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Users className="w-4 h-4 text-slate-400" /> Kelola Daftar "Untuk Siapa" (Orang)
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setCategorySheetOpen(true)}
                   className="w-full p-3 rounded-2xl hover:bg-slate-50 flex items-center justify-between text-xs font-bold text-slate-700 transition"
                 >
@@ -2163,18 +2393,22 @@ export default function App() {
           )}
         </main>
 
-        {/* MODAL PENCARIAN LINTAS BULAN & KATEGORI CUSTOM */}
+        {/* MODAL PENCARIAN LINTAS BULAN, KATEGORI CUSTOM & DAFTAR ORANG */}
         <SearchAndCategoryModals
           profile={profile}
           categories={categories}
+          spendingTags={spendingTags}
           walletMap={walletMap}
           categoryMap={categoryMap}
+          tagMap={tagMap}
           memberMap={memberMap}
           searchOpen={searchOpen}
           setSearchOpen={setSearchOpen}
           openEditTxSheet={openEditTxSheet}
           categorySheetOpen={categorySheetOpen}
           setCategorySheetOpen={setCategorySheetOpen}
+          tagSheetOpen={tagSheetOpen}
+          setTagSheetOpen={setTagSheetOpen}
           onRefresh={refreshData}
           showToast={showToast}
           setDialog={setDialog}
@@ -2185,8 +2419,11 @@ export default function App() {
           profile={profile}
           family={family}
           wallets={wallets}
+          categories={categories}
           expenseCategories={expenseCategories}
           editTxFilteredCategories={editTxFilteredCategories}
+          spendingTags={spendingTags}
+          tagMap={tagMap}
           selectedPeriodMonth={selectedPeriodMonth}
           confirmItem={confirmItem}
           setConfirmItem={setConfirmItem}
@@ -2202,6 +2439,16 @@ export default function App() {
           savingConfirm={savingConfirm}
           handleConfirmRecurring={handleConfirmRecurring}
           handleSkipRecurringForMonth={handleSkipRecurringForMonth}
+          confirmBatchProvider={confirmBatchProvider}
+          setConfirmBatchProvider={setConfirmBatchProvider}
+          confirmBatchDate={confirmBatchDate}
+          setConfirmBatchDate={setConfirmBatchDate}
+          confirmBatchWalletId={confirmBatchWalletId}
+          setConfirmBatchWalletId={setConfirmBatchWalletId}
+          confirmBatchNote={confirmBatchNote}
+          setConfirmBatchNote={setConfirmBatchNote}
+          savingConfirmBatch={savingConfirmBatch}
+          handleConfirmBatchProvider={handleConfirmBatchProvider}
           editingTx={editingTx}
           setEditingTx={setEditingTx}
           editTxType={editTxType}
@@ -2216,6 +2463,8 @@ export default function App() {
           setEditTxTargetWalletId={setEditTxTargetWalletId}
           editTxCategoryId={editTxCategoryId}
           setEditTxCategoryId={setEditTxCategoryId}
+          editTxTagId={editTxTagId}
+          setEditTxTagId={setEditTxTagId}
           editTxNote={editTxNote}
           setEditTxNote={setEditTxNote}
           savingEditTx={savingEditTx}
@@ -2246,8 +2495,12 @@ export default function App() {
           requestDeleteMember={requestDeleteMember}
           editingRec={editingRec}
           setEditingRec={setEditingRec}
+          editRecGroup={editRecGroup}
+          setEditRecGroup={setEditRecGroup}
           editRecType={editRecType}
           setEditRecType={setEditRecType}
+          editRecProvider={editRecProvider}
+          setEditRecProvider={setEditRecProvider}
           editRecName={editRecName}
           setEditRecName={setEditRecName}
           editRecAmount={editRecAmount}
@@ -2260,6 +2513,12 @@ export default function App() {
           setEditRecTenor={setEditRecTenor}
           editRecWalletId={editRecWalletId}
           setEditRecWalletId={setEditRecWalletId}
+          editRecCategoryId={editRecCategoryId}
+          setEditRecCategoryId={setEditRecCategoryId}
+          editRecTagId={editRecTagId}
+          setEditRecTagId={setEditRecTagId}
+          editRecSourceNote={editRecSourceNote}
+          setEditRecSourceNote={setEditRecSourceNote}
           editPreviewPayoffLabel={editPreviewPayoffLabel}
           savingEditRec={savingEditRec}
           handleUpdateRecurring={handleUpdateRecurring}

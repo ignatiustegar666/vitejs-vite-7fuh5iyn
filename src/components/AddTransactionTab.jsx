@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Zap,
   Plus,
@@ -9,6 +9,7 @@ import {
   Tag,
   Settings2,
   Loader2,
+  Banknote,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
@@ -18,7 +19,7 @@ import {
   parseInputRibuan,
 } from '../utils/projection';
 
-const PRESET_EMOJIS = ['⚡', '⛽', '🅿️', '💧', '☕', '🍜', '🛒', '💊', '📦', '🚕', '🍞', '💰'];
+const PRESET_EMOJIS = ['⚡', '💵', '⛽', '🅿️', '💧', '☕', '🍜', '🛒', '🍼', '💊', '📦', '💰'];
 
 function getTodayString() {
   const now = new Date();
@@ -32,8 +33,8 @@ export default function AddTransactionTab({
   wallets,
   categories,
   quickPresets,
-  walletMap,
-  categoryMap,
+  spendingTags = [],
+  tagMap = {},
   txType,
   setTxType,
   txAmount,
@@ -46,15 +47,19 @@ export default function AddTransactionTab({
   setTxTargetWalletId,
   txCategoryId,
   setTxCategoryId,
+  txTagId,
+  setTxTagId,
   txNote,
   setTxNote,
   savingTx,
   handleAddTransaction,
   openCategorySheet,
+  openTagManagerSheet,
   onRefresh,
   showToast,
   setDialog,
 }) {
+  const [cashMode, setCashMode] = useState(false);
   const [manageMode, setManageMode] = useState(false);
   const [runningPresetId, setRunningPresetId] = useState(null);
 
@@ -66,11 +71,41 @@ export default function AddTransactionTab({
   const [pType, setPType] = useState('expense');
   const [pAmount, setPAmount] = useState('');
   const [pCategoryId, setPCategoryId] = useState('');
+  const [pTagId, setPTagId] = useState('');
   const [pWalletId, setPWalletId] = useState('');
   const [savingPreset, setSavingPreset] = useState(false);
 
+  const defaultTagId = useMemo(
+    () =>
+      spendingTags.find((t) => t.name.toLowerCase() === 'keluarga')?.id ||
+      spendingTags[0]?.id ||
+      '',
+    [spendingTags]
+  );
+
+  const cashCategory = useMemo(
+    () =>
+      categories.find(
+        (c) => c.type === 'expense' && c.name.toLowerCase().includes('ambil uang cash')
+      ),
+    [categories]
+  );
+
   const filteredCategories = categories.filter((c) => c.type === txType);
   const presetCategories = categories.filter((c) => c.type === pType);
+
+  function selectMode(mode) {
+    if (mode === 'cash') {
+      setCashMode(true);
+      setTxType('expense');
+      setTxCategoryId(cashCategory?.id || '');
+      if (!txTagId && defaultTagId && setTxTagId) setTxTagId(defaultTagId);
+      return;
+    }
+    setCashMode(false);
+    setTxType(mode);
+    setTxCategoryId('');
+  }
 
   function openNewPresetSheet() {
     setEditingPreset(null);
@@ -79,6 +114,7 @@ export default function AddTransactionTab({
     setPType('expense');
     setPAmount('');
     setPCategoryId('');
+    setPTagId(defaultTagId);
     setPWalletId(wallets[0]?.id || '');
     setPresetSheetOpen(true);
   }
@@ -91,6 +127,7 @@ export default function AddTransactionTab({
     const amt = Math.round(Number(p.amount || 0));
     setPAmount(amt > 0 ? String(amt) : '');
     setPCategoryId(p.category_id || '');
+    setPTagId(p.tag_id || defaultTagId);
     setPWalletId(p.wallet_id || wallets[0]?.id || '');
     setPresetSheetOpen(true);
   }
@@ -107,6 +144,7 @@ export default function AddTransactionTab({
         type: pType,
         amount: parseInputRibuan(pAmount),
         category_id: pCategoryId || null,
+        tag_id: pTagId || defaultTagId || null,
         wallet_id: pWalletId || wallets[0]?.id || null,
       };
 
@@ -150,7 +188,6 @@ export default function AddTransactionTab({
     });
   }
 
-  // Eksekusi Pintasan: langsung catat jika nominal > 0, atau isi form jika nominal 0
   async function handleUsePreset(p) {
     if (manageMode) {
       openEditPresetSheet(p);
@@ -159,12 +196,15 @@ export default function AddTransactionTab({
 
     const amt = Number(p.amount || 0);
     const targetWallet = p.wallet_id || wallets[0]?.id;
+    const chosenTagId = p.tag_id || defaultTagId || null;
 
     if (!targetWallet) return showToast('Buat dompet terlebih dahulu', 'error');
 
     if (amt <= 0) {
+      setCashMode(false);
       setTxType(p.type || 'expense');
       setTxCategoryId(p.category_id || '');
+      if (setTxTagId) setTxTagId(chosenTagId || '');
       setTxWalletId(targetWallet);
       setTxNote(p.name || '');
       setTxAmount('');
@@ -181,6 +221,7 @@ export default function AddTransactionTab({
         amount: amt,
         wallet_id: targetWallet,
         category_id: p.category_id || null,
+        tag_id: chosenTagId,
         note: p.name,
         created_by: profile.id,
       });
@@ -194,6 +235,15 @@ export default function AddTransactionTab({
       setRunningPresetId(null);
     }
   }
+
+  function onSubmitForm(e) {
+    if (cashMode && !txNote.trim() && !cashCategory) {
+      setTxNote('Ambil Uang Cash');
+    }
+    handleAddTransaction(e, { isCashWithdrawal: cashMode, cashCategoryId: cashCategory?.id });
+  }
+
+  const activeTagId = txTagId || defaultTagId;
 
   return (
     <div className="space-y-4 animate-fade">
@@ -235,8 +285,8 @@ export default function AddTransactionTab({
         {quickPresets.length === 0 ? (
           <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-3.5 text-center">
             <p className="text-[11px] text-slate-500">
-              Buat tombol pintas untuk transaksi rutin harian (misal: <strong>Parkir Rp 5.000</strong>,{' '}
-              <strong>Galon Rp 20.000</strong>, atau <strong>Bensin Rp 50.000</strong>).
+              Buat tombol pintas untuk transaksi rutin (misal: <strong>Ambil Cash Rp 200rb</strong>,{' '}
+              <strong>Galon Rp 20rb</strong>, atau <strong>Bensin Rp 50rb</strong>).
             </p>
           </div>
         ) : (
@@ -245,13 +295,14 @@ export default function AddTransactionTab({
               {quickPresets.map((p) => {
                 const isRunning = runningPresetId === p.id;
                 const amt = Number(p.amount || 0);
+                const pTag = tagMap[p.tag_id];
                 return (
                   <button
                     type="button"
                     key={p.id}
                     disabled={Boolean(runningPresetId)}
                     onClick={() => handleUsePreset(p)}
-                    className={`shrink-0 min-w-[112px] text-left p-3 rounded-2xl border transition active:scale-95 ${
+                    className={`shrink-0 min-w-[116px] text-left p-3 rounded-2xl border transition active:scale-95 ${
                       manageMode
                         ? 'bg-amber-50/70 border-amber-200'
                         : 'bg-slate-50 hover:bg-slate-100 border-slate-200/80'
@@ -279,6 +330,11 @@ export default function AddTransactionTab({
                     <p className="text-[11px] font-extrabold text-slate-600 mt-0.5">
                       {amt > 0 ? formatRupiah(amt) : 'Isi nominal'}
                     </p>
+                    {pTag && (
+                      <p className="text-[9px] font-semibold text-slate-400 mt-0.5 truncate">
+                        {pTag.icon} {pTag.name}
+                      </p>
+                    )}
                   </button>
                 );
               })}
@@ -296,43 +352,65 @@ export default function AddTransactionTab({
       <section className="bg-white rounded-3xl border border-slate-200/70 shadow-sm p-5">
         <h2 className="text-base font-extrabold text-slate-900 mb-3.5">Catat Transaksi</h2>
 
-        <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl mb-5 text-xs font-bold">
+        {/* 4 Mode Jelas: Keluar | Ambil Cash | Masuk | Pindah */}
+        <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl mb-4 text-[11px] font-bold">
           <button
             type="button"
-            onClick={() => {
-              setTxType('expense');
-              setTxCategoryId('');
-            }}
+            onClick={() => selectMode('expense')}
             className={`py-2.5 rounded-xl transition ${
-              txType === 'expense' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
+              txType === 'expense' && !cashMode
+                ? 'bg-rose-600 text-white shadow-sm'
+                : 'text-slate-500'
             }`}
           >
             Keluar
           </button>
           <button
             type="button"
-            onClick={() => {
-              setTxType('income');
-              setTxCategoryId('');
-            }}
+            onClick={() => selectMode('cash')}
+            className={`py-2.5 rounded-xl transition ${
+              cashMode ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-500'
+            }`}
+          >
+            💵 Cash
+          </button>
+          <button
+            type="button"
+            onClick={() => selectMode('income')}
             className={`py-2.5 rounded-xl transition ${
               txType === 'income' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500'
             }`}
           >
-            Tambahan
+            Masuk
           </button>
           <button
             type="button"
-            onClick={() => setTxType('transfer')}
+            onClick={() => selectMode('transfer')}
             className={`py-2.5 rounded-xl transition ${
               txType === 'transfer' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500'
             }`}
           >
-            Tarik/Pindah
+            Pindah
           </button>
         </div>
 
-        <form onSubmit={handleAddTransaction} className="space-y-4">
+        {/* Info Jelas Mode Ambil Uang Cash (Opsi B) */}
+        {cashMode && (
+          <div className="mb-4 bg-amber-50 border border-amber-200/80 rounded-2xl p-3 flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Banknote className="w-4 h-4" />
+            </div>
+            <div className="text-[11px] text-amber-900 leading-snug">
+              <p className="font-extrabold">Ambil Uang Cash (Pegangan Harian)</p>
+              <p className="text-amber-700 mt-0.5">
+                Langsung dicatat keluar dari rekening sebagai uang cash—tidak perlu repot mencatat
+                jajan tunai kecil satu per satu.
+              </p>
+            </div>
+          </div>
+        )}
+
+        <form onSubmit={onSubmitForm} className="space-y-4">
           <div>
             <label className="text-xs font-semibold text-slate-500">Nominal</label>
             <div className="relative mt-1.5">
@@ -350,7 +428,7 @@ export default function AddTransactionTab({
               />
             </div>
             <div className="flex gap-1.5 mt-2 overflow-x-auto no-scrollbar">
-              {[50000, 100000, 250000, 500000].map((val) => (
+              {[50000, 100000, 200000, 500000].map((val) => (
                 <button
                   type="button"
                   key={val}
@@ -372,6 +450,43 @@ export default function AddTransactionTab({
             </div>
           </div>
 
+          {/* Pilih Untuk Siapa (Keluarga / Daddy / Mommy / Alina) */}
+          {txType !== 'transfer' && spendingTags.length > 0 && (
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-500">Untuk Siapa</label>
+                {openTagManagerSheet && (
+                  <button
+                    type="button"
+                    onClick={openTagManagerSheet}
+                    className="text-[11px] font-bold text-emerald-600 flex items-center gap-1"
+                  >
+                    <Settings2 className="w-3 h-3" /> Tambah/Atur
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {spendingTags.map((t) => {
+                  const selected = activeTagId === t.id;
+                  return (
+                    <button
+                      type="button"
+                      key={t.id}
+                      onClick={() => setTxTagId && setTxTagId(t.id)}
+                      className={`px-3 py-2 rounded-2xl text-xs font-bold border transition active:scale-95 ${
+                        selected
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {t.icon} {t.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-semibold text-slate-500">Tanggal</label>
@@ -386,9 +501,11 @@ export default function AddTransactionTab({
             <div>
               <label className="text-xs font-semibold text-slate-500">
                 {txType === 'income'
-                  ? 'Masuk Dompet'
+                  ? 'Masuk Rekening'
                   : txType === 'transfer'
-                  ? 'Dari Dompet'
+                  ? 'Dari Rekening'
+                  : cashMode
+                  ? 'Ambil Dari Rekening'
                   : 'Bayar Pakai'}
               </label>
               <select
@@ -409,7 +526,7 @@ export default function AddTransactionTab({
           {txType === 'transfer' ? (
             <div>
               <label className="text-xs font-semibold text-slate-500 flex items-center gap-1">
-                <ArrowRightLeft className="w-3.5 h-3.5" /> Pindah ke Dompet Tujuan
+                <ArrowRightLeft className="w-3.5 h-3.5" /> Pindah ke Rekening Tujuan
               </label>
               <select
                 required
@@ -424,7 +541,7 @@ export default function AddTransactionTab({
                 ))}
               </select>
             </div>
-          ) : (
+          ) : !cashMode ? (
             <div>
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-500">Pilih Kategori</label>
@@ -457,18 +574,20 @@ export default function AddTransactionTab({
                 })}
               </div>
             </div>
-          )}
+          ) : null}
 
           <div>
             <label className="text-xs font-semibold text-slate-500">Keterangan</label>
             <input
               type="text"
               placeholder={
-                txType === 'income'
-                  ? 'Misal: Freelance proyek harian'
+                cashMode
+                  ? 'Misal: Ambil cash ATM BCA / ganti uang Expresi buat hidup'
+                  : txType === 'income'
+                  ? 'Misal: Gaji tambahan / freelance / cashback'
                   : txType === 'transfer'
-                  ? 'Misal: Tarik tunai ATM untuk belanja'
-                  : 'Misal: Belanja sayur, bayar token listrik'
+                  ? 'Misal: Pindah saldo BCA ke GoPay'
+                  : 'Misal: Susu Alina, makan siang, belanja bulanan'
               }
               value={txNote}
               onChange={(e) => setTxNote(e.target.value)}
@@ -479,9 +598,15 @@ export default function AddTransactionTab({
           <button
             type="submit"
             disabled={savingTx}
-            className="w-full py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-bold shadow-lg shadow-slate-900/20 active:scale-[0.98] transition disabled:opacity-50"
+            className={`w-full py-3.5 rounded-2xl text-white text-sm font-bold shadow-lg active:scale-[0.98] transition disabled:opacity-50 ${
+              cashMode ? 'bg-amber-600 shadow-amber-600/20' : 'bg-slate-900 shadow-slate-900/20'
+            }`}
           >
-            {savingTx ? 'Menyimpan...' : 'Simpan Transaksi'}
+            {savingTx
+              ? 'Menyimpan...'
+              : cashMode
+              ? 'Catat Ambil Uang Cash'
+              : 'Simpan Transaksi'}
           </button>
         </form>
       </section>
@@ -557,7 +682,7 @@ export default function AddTransactionTab({
                 <input
                   type="text"
                   required
-                  placeholder="Contoh: Isi Galon / Parkir / Bensin / Kopi"
+                  placeholder="Contoh: Ambil Cash 200rb / Susu Alina / Bensin"
                   value={pName}
                   onChange={(e) => setPName(e.target.value)}
                   className="w-full mt-1.5 px-4 py-3 text-sm font-semibold rounded-2xl bg-slate-50 border border-slate-200"
@@ -585,7 +710,7 @@ export default function AddTransactionTab({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-500">Dompet Default</label>
+                  <label className="text-xs font-semibold text-slate-500">Rekening Default</label>
                   <select
                     value={pWalletId}
                     onChange={(e) => setPWalletId(e.target.value)}
@@ -600,21 +725,40 @@ export default function AddTransactionTab({
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-500">Kategori</label>
-                <select
-                  value={pCategoryId}
-                  onChange={(e) => setPCategoryId(e.target.value)}
-                  className="w-full mt-1.5 px-3.5 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
-                >
-                  <option value="">-- Tanpa Kategori --</option>
-                  {presetCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.icon ? `${c.icon} ` : ''}
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">Kategori</label>
+                  <select
+                    value={pCategoryId}
+                    onChange={(e) => setPCategoryId(e.target.value)}
+                    className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                  >
+                    <option value="">-- Tanpa Kategori --</option>
+                    {presetCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.icon ? `${c.icon} ` : ''}
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {spendingTags.length > 0 && (
+                  <div>
+                    <label className="text-xs font-semibold text-slate-500">Untuk Siapa</label>
+                    <select
+                      value={pTagId}
+                      onChange={(e) => setPTagId(e.target.value)}
+                      className="w-full mt-1.5 px-3 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200"
+                    >
+                      {spendingTags.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.icon} {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-2 pt-1">

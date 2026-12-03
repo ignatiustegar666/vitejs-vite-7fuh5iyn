@@ -9,21 +9,27 @@ import {
   Pencil,
   Trash2,
   Tag,
+  Users,
   Loader2,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatRupiah, formatFriendlyDate } from '../utils/projection';
 
 const CATEGORY_EMOJIS = [
-  '🍔', '🛒', '⚡', '🚗', '🏠', '💊', '👶', '🎓', '🎁', '☕',
-  '📱', '🧾', '🎬', '✈️', '🧴', '🔧', '💼', '💰', '💳', '🏦',
+  '💵', '🏠', '🛒', '🍜', '⚡', '📱', '💧', '🍼', '🧸', '🩺',
+  '🪙', '⛽', '🔧', '👗', '🎓', '🏥', '🏨', '💳', '📲', '🤝',
+  '💐', '🎟️', '💼', '💰', '🔄',
 ];
+
+const TAG_EMOJIS = ['🏠', '👨', '👩', '👧', '👦', '👶', '💐', '👵', '👴', '🚗', '💼', '🎁'];
 
 export default function SearchAndCategoryModals({
   profile,
   categories,
+  spendingTags = [],
   walletMap,
   categoryMap,
+  tagMap = {},
   memberMap,
   // Modal Pencarian Lintas Bulan
   searchOpen,
@@ -32,13 +38,17 @@ export default function SearchAndCategoryModals({
   // Modal Kelola Kategori Custom
   categorySheetOpen,
   setCategorySheetOpen,
+  // Modal Kelola Daftar Orang ("Untuk Siapa")
+  tagSheetOpen,
+  setTagSheetOpen,
   onRefresh,
   showToast,
   setDialog,
 }) {
-  // ==================== STATE PENCARIAN LINTAS BULAN ====================
+  // ==================== 1. STATE PENCARIAN LINTAS BULAN ====================
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all'); // all | expense | income | transfer
+  const [tagFilter, setTagFilter] = useState('all'); // all | tag_id
   const [allTx, setAllTx] = useState([]);
   const [loadingSearch, setLoadingSearch] = useState(false);
 
@@ -75,10 +85,12 @@ export default function SearchAndCategoryModals({
 
     return allTx.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+      if (tagFilter !== 'all' && tx.tag_id !== tagFilter) return false;
       if (!q) return true;
 
       const note = (tx.note || '').toLowerCase();
       const catName = (categoryMap[tx.category_id]?.name || '').toLowerCase();
+      const tagName = (tagMap[tx.tag_id]?.name || '').toLowerCase();
       const wFrom = (walletMap[tx.wallet_id]?.name || '').toLowerCase();
       const wTo = (walletMap[tx.target_wallet_id]?.name || '').toLowerCase();
       const creator = (memberMap[tx.created_by] || '').toLowerCase();
@@ -88,6 +100,7 @@ export default function SearchAndCategoryModals({
       return (
         note.includes(q) ||
         catName.includes(q) ||
+        tagName.includes(q) ||
         wFrom.includes(q) ||
         wTo.includes(q) ||
         creator.includes(q) ||
@@ -95,7 +108,7 @@ export default function SearchAndCategoryModals({
         (numericQ.length >= 2 && amtStr.includes(numericQ))
       );
     });
-  }, [allTx, query, typeFilter, categoryMap, walletMap, memberMap]);
+  }, [allTx, query, typeFilter, tagFilter, categoryMap, tagMap, walletMap, memberMap]);
 
   const searchTotals = useMemo(() => {
     let income = 0;
@@ -107,8 +120,8 @@ export default function SearchAndCategoryModals({
     return { income, expense };
   }, [searchResults]);
 
-  // ==================== STATE KELOLA KATEGORI CUSTOM ====================
-  const [catTab, setCatTab] = useState('expense'); // expense | income
+  // ==================== 2. STATE KELOLA KATEGORI CUSTOM ====================
+  const [catTab, setCatTab] = useState('expense');
   const [editingCat, setEditingCat] = useState(null);
   const [catNameInput, setCatNameInput] = useState('');
   const [catIconInput, setCatIconInput] = useState('🛒');
@@ -187,6 +200,78 @@ export default function SearchAndCategoryModals({
     });
   }
 
+  // ==================== 3. STATE KELOLA DAFTAR ORANG ("UNTUK SIAPA") ====================
+  const [editingTag, setEditingTag] = useState(null);
+  const [tagNameInput, setTagNameInput] = useState('');
+  const [tagIconInput, setTagIconInput] = useState('💐');
+  const [savingTag, setSavingTag] = useState(false);
+
+  function resetTagForm() {
+    setEditingTag(null);
+    setTagNameInput('');
+    setTagIconInput('💐');
+  }
+
+  function startEditTag(t) {
+    setEditingTag(t);
+    setTagNameInput(t.name || '');
+    setTagIconInput(t.icon || '👤');
+  }
+
+  async function handleSaveTag(e) {
+    e.preventDefault();
+    if (!tagNameInput.trim()) return showToast('Nama tidak boleh kosong', 'error');
+
+    setSavingTag(true);
+    try {
+      const payload = {
+        name: tagNameInput.trim(),
+        icon: tagIconInput || '👤',
+      };
+
+      if (editingTag) {
+        const { error } = await supabase
+          .from('spending_tags')
+          .update(payload)
+          .eq('id', editingTag.id);
+        if (error) throw error;
+        showToast('Daftar orang diperbarui');
+      } else {
+        const { error } = await supabase.from('spending_tags').insert({
+          ...payload,
+          family_id: profile.family_id,
+          sort_order: (spendingTags.length + 1) * 10,
+        });
+        if (error) throw error;
+        showToast('Label orang baru ditambahkan!');
+      }
+
+      resetTagForm();
+      await onRefresh();
+    } catch (err) {
+      showToast(err.message || 'Gagal menyimpan data', 'error');
+    } finally {
+      setSavingTag(false);
+    }
+  }
+
+  function requestDeleteTag(t) {
+    setDialog({
+      title: `Hapus "${t.name}"?`,
+      message:
+        'Label ini akan dihapus dari daftar pilihan. Riwayat transaksi dan saldo dompet tetap aman.',
+      confirmText: 'Ya, Hapus',
+      tone: 'danger',
+      onConfirm: async () => {
+        const { error } = await supabase.from('spending_tags').delete().eq('id', t.id);
+        if (error) return showToast('Gagal menghapus label', 'error');
+        if (editingTag?.id === t.id) resetTagForm();
+        await onRefresh();
+        showToast('Label berhasil dihapus');
+      },
+    });
+  }
+
   return (
     <>
       {/* ==================== 1. MODAL PENCARIAN LINTAS BULAN ==================== */}
@@ -200,7 +285,7 @@ export default function SearchAndCategoryModals({
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900">Cari Transaksi</h3>
                   <p className="text-[11px] text-slate-400">
-                    Mencari lintas bulan (hingga 500 transaksi terakhir)
+                    Cari lintas bulan berdasarkan catatan, orang, kategori, atau nominal
                   </p>
                 </div>
                 <button
@@ -220,7 +305,7 @@ export default function SearchAndCategoryModals({
                   autoFocus
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Ketik catatan, kategori, dompet, atau nominal..."
+                  placeholder="Ketik catatan, Alina, Daddy, BCA, atau nominal..."
                   className="w-full pl-10 pr-9 py-3 text-xs font-semibold rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
                 />
                 {query && (
@@ -233,6 +318,37 @@ export default function SearchAndCategoryModals({
                   </button>
                 )}
               </div>
+
+              {/* Pill Filter Orang ("Untuk Siapa") */}
+              {spendingTags.length > 0 && (
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => setTagFilter('all')}
+                    className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+                      tagFilter === 'all'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    Semua Orang
+                  </button>
+                  {spendingTags.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTagFilter(tagFilter === t.id ? 'all' : t.id)}
+                      className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+                        tagFilter === t.id
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {t.icon} {t.name}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Pill Filter Jenis */}
               <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
@@ -282,7 +398,7 @@ export default function SearchAndCategoryModals({
                 <div className="py-12 text-center px-4">
                   <p className="text-xs font-bold text-slate-500">Tidak ada transaksi yang cocok</p>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Coba kata kunci lain seperti nama kategori, dompet, atau tanggal (YYYY-MM).
+                    Coba kata kunci lain seperti nama orang, kategori, dompet, atau bulan (2026-12).
                   </p>
                 </div>
               ) : (
@@ -290,6 +406,7 @@ export default function SearchAndCategoryModals({
                   const wFrom = walletMap[tx.wallet_id]?.name || 'Dompet';
                   const wTo = walletMap[tx.target_wallet_id]?.name || '';
                   const cat = categoryMap[tx.category_id];
+                  const tag = tagMap[tx.tag_id];
                   const catLabel =
                     tx.type === 'transfer'
                       ? `${wFrom} → ${wTo}`
@@ -319,7 +436,9 @@ export default function SearchAndCategoryModals({
                               : 'bg-blue-50 text-blue-600'
                           }`}
                         >
-                          {tx.type === 'income' ? (
+                          {cat?.icon && tx.type !== 'transfer' ? (
+                            <span className="text-base leading-none">{cat.icon}</span>
+                          ) : tx.type === 'income' ? (
                             <ArrowDownLeft className="w-4 h-4" />
                           ) : tx.type === 'expense' ? (
                             <ArrowUpRight className="w-4 h-4" />
@@ -328,9 +447,16 @@ export default function SearchAndCategoryModals({
                           )}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 truncate">
-                            {tx.note || catLabel}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-bold text-slate-900 truncate">
+                              {tx.note || catLabel}
+                            </p>
+                            {tag && (
+                              <span className="shrink-0 text-[9px] font-bold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded-full">
+                                {tag.icon} {tag.name}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-slate-400 mt-0.5 truncate">
                             {formatFriendlyDate(tx.tx_date)} • {catLabel}{' '}
                             {tx.type !== 'transfer' && `(${wFrom})`}
@@ -386,7 +512,6 @@ export default function SearchAndCategoryModals({
               </button>
             </div>
 
-            {/* Switcher Pengeluaran vs Pemasukan */}
             <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-2xl text-xs font-bold">
               <button
                 type="button"
@@ -414,7 +539,6 @@ export default function SearchAndCategoryModals({
               </button>
             </div>
 
-            {/* Form Tambah / Edit Kategori */}
             <form
               onSubmit={handleSaveCategory}
               className="bg-slate-50 border border-slate-200/80 rounded-3xl p-4 space-y-3"
@@ -475,7 +599,6 @@ export default function SearchAndCategoryModals({
               </div>
             </form>
 
-            {/* Daftar Kategori Aktif */}
             <div className="space-y-2">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
                 Daftar Kategori ({filteredCats.length})
@@ -508,6 +631,133 @@ export default function SearchAndCategoryModals({
                         onClick={() => requestDeleteCategory(c)}
                         className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 transition"
                         aria-label="Hapus kategori"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== 3. MODAL KELOLA DAFTAR ORANG ("UNTUK SIAPA") ==================== */}
+      {tagSheetOpen && (
+        <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-sm z-40 flex items-end justify-center animate-fade">
+          <div className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-white rounded-t-[32px] p-6 pb-8 space-y-4 animate-sheet shadow-2xl">
+            <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto -mt-2 mb-1" />
+
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-600" /> Daftar "Untuk Siapa"
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tambah atau ubah label orang untuk memisahkan histori pengeluaran
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setTagSheetOpen(false);
+                  resetTagForm();
+                }}
+                className="p-2 rounded-full bg-slate-100 text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveTag}
+              className="bg-slate-50 border border-slate-200/80 rounded-3xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold text-slate-800">
+                  {editingTag ? `Edit "${editingTag.name}"` : 'Tambah Orang / Label Baru'}
+                </span>
+                {editingTag && (
+                  <button
+                    type="button"
+                    onClick={resetTagForm}
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-800"
+                  >
+                    Batal Edit
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                {TAG_EMOJIS.map((em) => (
+                  <button
+                    type="button"
+                    key={em}
+                    onClick={() => setTagIconInput(em)}
+                    className={`w-9 h-9 rounded-xl text-base flex items-center justify-center shrink-0 border transition ${
+                      tagIconInput === em
+                        ? 'bg-slate-900 border-slate-900 scale-105'
+                        : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  required
+                  value={tagNameInput}
+                  onChange={(e) => setTagNameInput(e.target.value)}
+                  placeholder="Contoh: Ibuk / Orang Tua / Adik"
+                  className="flex-1 px-3.5 py-2.5 text-xs font-semibold rounded-2xl bg-white border border-slate-200"
+                />
+                <button
+                  type="submit"
+                  disabled={savingTag}
+                  className="px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-bold flex items-center gap-1 shrink-0 active:scale-95 transition disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>{editingTag ? 'Simpan' : 'Tambah'}</span>
+                </button>
+              </div>
+            </form>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                Daftar Aktif ({spendingTags.length})
+              </p>
+
+              <div className="bg-white rounded-3xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden">
+                {spendingTags.map((t) => (
+                  <div
+                    key={t.id}
+                    className="px-3.5 py-3 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-sm shrink-0">
+                        {t.icon || '👤'}
+                      </span>
+                      <span className="text-xs font-bold text-slate-800 truncate">{t.name}</span>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditTag(t)}
+                        className="p-2 rounded-xl bg-slate-100 text-slate-500 hover:text-slate-900 active:scale-95 transition"
+                        aria-label="Edit label"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => requestDeleteTag(t)}
+                        className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 transition"
+                        aria-label="Hapus label"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
