@@ -121,12 +121,12 @@ export default function RecurringTab({
 }) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [openGroups, setOpenGroups] = useState({
-    salary: true,
-    paylater: true,
-    credit_card: true,
-    fixed_bill: true,
-    family_debt: true,
-    savings_edu: true,
+    salary: false,
+    paylater: false,
+    credit_card: false,
+    fixed_bill: false,
+    family_debt: false,
+    savings_edu: false,
     completed: false,
   });
   const [openProviders, setOpenProviders] = useState({});

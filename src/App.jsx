@@ -151,12 +151,12 @@ export default function App() {
 
   // Grouping & Filter Beranda
   const [openScheduleGroups, setOpenScheduleGroups] = useState({
-    salary: true,
-    paylater: true,
-    credit_card: true,
-    fixed_bill: true,
-    family_debt: true,
-    savings_edu: true,
+    salary: false,
+    paylater: false,
+    credit_card: false,
+    fixed_bill: false,
+    family_debt: false,
+    savings_edu: false,
   });
   const [insightMode, setInsightMode] = useState('chart');
   const [tagFilter, setTagFilter] = useState('all');
