@@ -2068,7 +2068,7 @@ export default function App() {
                   <div className="bg-white p-5 rounded-3xl border border-slate-200/70 shadow-sm">
                     <h2 className="text-base font-extrabold text-slate-900">Proyeksi 12 Bulan</h2>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Perkiraan otomatis total gaji, tagihan rutin, dan cicilan sampai lunas.
+                      Perkiraan otomatis total pemasukan, pengeluaran rutin, dan cicilan sampai lunas.
                     </p>
 
                     <div className="mt-3.5 pt-3.5 border-t border-slate-100">
@@ -2123,20 +2123,20 @@ export default function App() {
 
                           <div className="grid grid-cols-3 gap-2 mt-3.5 text-[11px]">
                             <div className="bg-emerald-50/70 rounded-2xl p-2.5">
-                              <p className="text-emerald-700/70 font-medium">Est. Gaji</p>
+                              <p className="text-emerald-700/70 font-medium">Pemasukan</p>
                               <p className="font-extrabold text-emerald-700 mt-0.5 truncate">
                                 {formatRupiah(m.totalSalary)}
                               </p>
                             </div>
                             <div className="bg-rose-50/70 rounded-2xl p-2.5">
-                              <p className="text-rose-700/70 font-medium">Komitmen</p>
+                              <p className="text-rose-700/70 font-medium">Pengeluaran</p>
                               <p className="font-extrabold text-rose-600 mt-0.5 truncate">
                                 {formatRupiah(m.totalCommitment)}
                               </p>
                             </div>
                             <div className="bg-slate-100/80 rounded-2xl p-2.5">
                               <p className="text-slate-500 font-medium">
-                                {estDaily > 0 ? 'Sisa Bersih' : 'Sisa Dana'}
+                                {estDaily > 0 ? 'Sisa Bersih' : 'Sisa Uang'}
                               </p>
                               <p
                                 className={`font-extrabold mt-0.5 truncate ${

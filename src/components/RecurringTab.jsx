@@ -413,7 +413,7 @@ export default function RecurringTab({
 
   return (
     <div className="space-y-4 animate-fade">
-      {/* Ringkasan Komitmen Rutin / Bulan + Tombol Tambah */}
+      {/* Ringkasan Pemasukan, Pengeluaran & Sisa Uang / Bulan */}
       <section className="bg-white rounded-3xl border border-slate-200/70 shadow-sm p-4">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div>
@@ -441,19 +441,19 @@ export default function RecurringTab({
 
         <div className="grid grid-cols-3 gap-2 text-[11px]">
           <div className="bg-emerald-50/70 rounded-2xl p-2.5">
-            <p className="text-emerald-700/70 font-medium">Gaji Rutin</p>
+            <p className="text-emerald-700/70 font-medium">Pemasukan</p>
             <p className="font-extrabold text-emerald-700 mt-0.5 truncate">
               {formatRupiah(summary.totalSalary)}
             </p>
           </div>
           <div className="bg-rose-50/70 rounded-2xl p-2.5">
-            <p className="text-rose-700/70 font-medium">Komitmen</p>
+            <p className="text-rose-700/70 font-medium">Pengeluaran</p>
             <p className="font-extrabold text-rose-600 mt-0.5 truncate">
               {formatRupiah(summary.totalCommitment)}
             </p>
           </div>
           <div className="bg-slate-100/80 rounded-2xl p-2.5">
-            <p className="text-slate-500 font-medium">Sisa Rutin</p>
+            <p className="text-slate-500 font-medium">Sisa Uang</p>
             <p
               className={`font-extrabold mt-0.5 truncate ${
                 summary.netRoutine >= 0 ? 'text-slate-900' : 'text-rose-700'
